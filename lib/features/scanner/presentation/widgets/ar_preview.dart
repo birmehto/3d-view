@@ -37,28 +37,11 @@ class _NativePreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (kIsWeb) {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
       return const ColoredBox(
         color: Colors.black,
         child: Center(
-          child: Text('Camera preview is available on mobile devices.'),
-        ),
-      );
-    }
-
-    if (defaultTargetPlatform == TargetPlatform.iOS) {
-      return UiKitView(
-        viewType: viewType,
-        layoutDirection: Directionality.of(context),
-        creationParamsCodec: const StandardMessageCodec(),
-      );
-    }
-
-    if (defaultTargetPlatform != TargetPlatform.android) {
-      return const ColoredBox(
-        color: Colors.black,
-        child: Center(
-          child: Text('Camera preview is available on Android and iOS.'),
+          child: Text('Camera preview is available on Android only.'),
         ),
       );
     }

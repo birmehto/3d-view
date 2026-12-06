@@ -32,6 +32,8 @@ class ArSessionManager(
     var depthSupported: Boolean = false
         private set
 
+    private var depthEnabled: Boolean = true
+
     val captureManager = FrameCaptureManager(activity.applicationContext, emit)
 
     private var surfaceView: ArCoreSurfaceView? = null
@@ -46,7 +48,22 @@ class ArSessionManager(
 
     @Synchronized
     fun initialize(enableDepth: Boolean = true): Map<String, Any?> {
-        session?.let { return statusMap() }
+        session?.let { existing ->
+            if (depthEnabled != enableDepth) {
+                val updatedConfig = Config(existing).apply {
+                    focusMode = Config.FocusMode.AUTO
+                    planeFindingMode = Config.PlaneFindingMode.DISABLED
+                    depthMode = if (enableDepth && depthSupported) {
+                        Config.DepthMode.AUTOMATIC
+                    } else {
+                        Config.DepthMode.DISABLED
+                    }
+                }
+                existing.configure(updatedConfig)
+                depthEnabled = enableDepth
+            }
+            return statusMap()
+        }
 
         if (!CapabilityChecker.hasCameraPermission(activity)) {
             throw SecurityException("Camera permission has not been granted.")
@@ -54,6 +71,7 @@ class ArSessionManager(
 
         val newSession = Session(activity)
         depthSupported = newSession.isDepthModeSupported(Config.DepthMode.AUTOMATIC)
+        depthEnabled = enableDepth
 
         val config = Config(newSession).apply {
             focusMode = Config.FocusMode.AUTO

@@ -164,7 +164,7 @@ class _DetailsBody extends ConsumerWidget {
     final scheme = theme.colorScheme;
     final canBuild3D = project.frameCount > 0;
     final modelAsync = canBuild3D
-        ? ref.watch(projectModel3DProvider(project))
+        ? ref.watch(projectModel3DProvider(project.id))
         : null;
 
     return ListView(
@@ -224,7 +224,7 @@ class _DetailsBody extends ConsumerWidget {
             exporting: exporting,
             onOpenFullScreen: onOpen3D,
             onExport: onExport,
-            onRetry: () => ref.invalidate(projectModel3DProvider(project)),
+            onRetry: () => ref.invalidate(projectModel3DProvider(project.id)),
           ),
           const SizedBox(height: 18),
           _CapturedFramesStrip(storagePath: project.storagePath),

@@ -42,7 +42,7 @@ class _Model3DScreenState extends ConsumerState<Model3DScreen> {
         _rebuiltModel = model;
         _rebuilding = false;
       });
-      ref.invalidate(projectModel3DProvider(project));
+      ref.invalidate(projectModel3DProvider(project.id));
     } catch (error) {
       if (!mounted) return;
       setState(() => _rebuilding = false);
@@ -97,7 +97,7 @@ class _Model3DScreenState extends ConsumerState<Model3DScreen> {
           );
         }
 
-        final modelAsync = ref.watch(projectModel3DProvider(project));
+        final modelAsync = ref.watch(projectModel3DProvider(project.id));
         return Scaffold(
           backgroundColor: const Color(0xFF070B10),
           body: Stack(
@@ -113,7 +113,7 @@ class _Model3DScreenState extends ConsumerState<Model3DScreen> {
                         error: (err, _) => _Error3DState(
                           message: err.toString(),
                           onRetry: () =>
-                              ref.invalidate(projectModel3DProvider(project)),
+                              ref.invalidate(projectModel3DProvider(project.id)),
                         ),
                         data: (model) => Model3DViewport(
                           model: model,

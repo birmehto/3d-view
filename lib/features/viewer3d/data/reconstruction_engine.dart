@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 
 import '../../../core/platform/scanner_models.dart';
 import '../../../core/storage/project_paths.dart';
+import '../../projects/application/projects_controller.dart';
 import '../../projects/domain/scan_project.dart';
 import '../domain/mesh_3d.dart';
 import 'reconstruction_math.dart';
@@ -344,8 +345,10 @@ final reconstructionEngineProvider = Provider<ReconstructionEngine>(
 );
 
 final projectModel3DProvider = FutureProvider.autoDispose
-    .family<Model3D, ScanProject>((ref, project) {
-      return ref
-          .watch(reconstructionEngineProvider)
-          .loadOrReconstruct(project);
+    .family<Model3D, String>((ref, projectId) async {
+      final project = await ref.watch(projectByIdProvider(projectId).future);
+      if (project == null) {
+        return reconstructFromDecodedFrames(const [], CaptureMode.none);
+      }
+      return ref.watch(reconstructionEngineProvider).loadOrReconstruct(project);
     });

@@ -21,6 +21,8 @@ class ScanScreen extends ConsumerWidget {
     final project = ref.watch(projectByIdProvider(projectId));
 
     return project.when(
+      skipLoadingOnReload: true,
+      skipLoadingOnRefresh: true,
       loading: () => const _FullScreenMessage(
         icon: Icons.hourglass_empty,
         title: 'Loading project…',
@@ -377,14 +379,15 @@ class _BottomPanel extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
             children: [
               StatusPill(
                 label: state.trackingLabel,
                 color: trackingColor,
                 icon: state.isTracking ? Icons.gps_fixed : Icons.gps_not_fixed,
               ),
-              const SizedBox(width: 8),
               StatusPill(
                 label: state.captureMode.hasDepth
                     ? (state.depthAvailable
@@ -408,17 +411,27 @@ class _BottomPanel extends StatelessWidget {
           ),
           const SizedBox(height: 14),
           Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              _Stat(label: 'FRAMES', value: '${state.progress.frameCount}'),
-              const SizedBox(width: 24),
-              _Stat(
-                label: 'TIME',
-                value: formatDuration(state.progress.elapsed),
+              Flexible(
+                child: _Stat(
+                  label: 'FRAMES',
+                  value: '${state.progress.frameCount}',
+                ),
               ),
-              const SizedBox(width: 24),
-              _Stat(
-                label: 'CAPTURED',
-                value: formatBytes(state.progress.bytesWritten),
+              const SizedBox(width: 12),
+              Flexible(
+                child: _Stat(
+                  label: 'TIME',
+                  value: formatDuration(state.progress.elapsed),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Flexible(
+                child: _Stat(
+                  label: 'CAPTURED',
+                  value: formatBytes(state.progress.bytesWritten),
+                ),
               ),
             ],
           ),

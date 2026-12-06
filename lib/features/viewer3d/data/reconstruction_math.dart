@@ -478,8 +478,24 @@ Model3D _reconstructRgbCamera(List<DecodedFrameInput> frames) {
         final relief = (0.14 * centerWeight) + edgeRelief + (0.08 * lum) + parallaxBoost;
         final zM = (0.98 - relief).clamp(0.42, 1.15);
 
-        final xCam = (px - cx) * zM / fx;
-        final yCam = -(py - cy) * zM / fy;
+        final xCamRaw = (px - cx) * zM / fx;
+        final yCamRaw = -(py - cy) * zM / fy;
+        final double xCam;
+        final double yCam;
+        switch (frame.rotationDegrees % 360) {
+          case 90:
+            xCam = yCamRaw;
+            yCam = -xCamRaw;
+          case 180:
+            xCam = -xCamRaw;
+            yCam = -yCamRaw;
+          case 270:
+            xCam = -yCamRaw;
+            yCam = xCamRaw;
+          default:
+            xCam = xCamRaw;
+            yCam = yCamRaw;
+        }
         final zCam = -zM;
 
         final wx = pose[0] * xCam + pose[4] * yCam + pose[8] * zCam + pose[12];

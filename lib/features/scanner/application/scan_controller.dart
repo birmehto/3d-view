@@ -64,7 +64,7 @@ class ScanController extends Notifier<ScanState> {
   Future<void> fallbackToStandardCamera() async {
     final project = _project;
     if (project == null) return;
-    await _subscription?.cancel();
+    unawaited(_subscription?.cancel());
     _subscription = null;
     try {
       await _repository.disposeSession();
@@ -84,9 +84,9 @@ class ScanController extends Notifier<ScanState> {
     await ref
         .read(projectRepositoryProvider)
         .updateCaptureMode(project.id, CaptureMode.rgbCamera);
-    ref.invalidate(projectByIdProvider(project.id));
     ref.invalidate(projectsProvider);
 
+    if (!ref.mounted) return;
     state = const ScanState();
     await initialize(updated);
   }
