@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import com.google.ar.core.Frame
+import com.google.ar.core.PointCloud
 import com.google.ar.core.TrackingState
 import com.google.ar.core.exceptions.NotYetAvailableException
 import org.json.JSONArray
@@ -89,6 +90,7 @@ class FrameCaptureManager(
         val camera: CameraCopy,
         val depth: DepthCopy?,
         val confidence: DepthCopy?,
+        val pointCloud: FloatArray?,
         val pose: FloatArray,
         val intrinsics: Intrinsics,
     )
@@ -122,6 +124,9 @@ class FrameCaptureManager(
 
     @Volatile
     private var lastDepthAvailable = false
+
+    @Volatile
+    private var pointCloudCount = 0
 
     private var projectDir: File? = null
     private var projectId: String = ""
@@ -177,6 +182,7 @@ class FrameCaptureManager(
         this.lastMeanLuma = 0.0
         this.lastDepthValidRatio = 0.0
         this.lastDepthAvailable = false
+        this.pointCloudCount = 0
         this.lastTrackingEmitMs = 0L
         this.lastTrackingState = ""
         this.lastTrackingReason = ""
@@ -226,6 +232,7 @@ class FrameCaptureManager(
         var cameraImage: Image? = null
         var depthImage: Image? = null
         var confidenceImage: Image? = null
+        var pointCloud: PointCloud? = null
 
         try {
             cameraImage = frame.acquireCameraImage()
@@ -234,25 +241,41 @@ class FrameCaptureManager(
             }
             val cameraCopy = copyCameraImage(cameraImage)
 
-            depthImage = try {
-                frame.acquireDepthImage16Bits()
-            } catch (_: NotYetAvailableException) {
-                null
+            val wantDepth = captureMode == "depth_ar"
+            if (wantDepth) {
+                depthImage = try {
+                    frame.acquireDepthImage16Bits()
+                } catch (_: NotYetAvailableException) {
+                    null
+                }
             }
             val depthCopy = depthImage?.let(::copyDepthImage)
-            if (depthCopy == null) {
-                depthUnavailableFrames++
-                lastDepthAvailable = false
+            if (wantDepth) {
+                if (depthCopy == null) {
+                    depthUnavailableFrames++
+                    lastDepthAvailable = false
+                } else {
+                    lastDepthAvailable = true
+                }
             } else {
-                lastDepthAvailable = true
+                lastDepthAvailable = false
             }
 
-            confidenceImage = try {
-                frame.acquireRawDepthConfidenceImage()
+            if (wantDepth) {
+                confidenceImage = try {
+                    frame.acquireRawDepthConfidenceImage()
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            val confidenceCopy = confidenceImage?.let(::copyDepthImage)
+
+            pointCloud = try {
+                frame.acquirePointCloud()
             } catch (_: Exception) {
                 null
             }
-            val confidenceCopy = confidenceImage?.let(::copyDepthImage)
+            val pointCloudCopy = pointCloud?.let(::copyPointCloud)
 
             val pose = FloatArray(16)
             camera.pose.toMatrix(pose, 0)
@@ -269,6 +292,7 @@ class FrameCaptureManager(
                 camera = cameraCopy,
                 depth = depthCopy,
                 confidence = confidenceCopy,
+                pointCloud = pointCloudCopy,
                 pose = pose,
                 intrinsics = Intrinsics(
                     fx = focal[0].toDouble(),
@@ -305,6 +329,7 @@ class FrameCaptureManager(
             cameraImage?.close()
             depthImage?.close()
             confidenceImage?.close()
+            pointCloud?.close()
         }
     }
 
@@ -361,6 +386,7 @@ class FrameCaptureManager(
             "meanLuma" to lastMeanLuma,
             "depthValidRatio" to lastDepthValidRatio,
             "captureIntervalMs" to captureIntervalMs,
+            "pointCloudCount" to pointCloudCount,
         )
     }
 
@@ -459,6 +485,33 @@ class FrameCaptureManager(
                 "timestampMs" to System.currentTimeMillis(),
             ),
         )
+    }
+
+    private fun copyPointCloud(cloud: PointCloud): FloatArray? {
+        val buf = cloud.points.duplicate()
+        buf.rewind()
+        val totalFloats = buf.remaining()
+        val totalPoints = totalFloats / 4
+        if (totalPoints <= 0) return null
+        val maxPoints = 300
+        val step = if (totalPoints > maxPoints) totalPoints / maxPoints else 1
+        val selected = ArrayList<Float>((totalPoints / step + 1) * 4)
+        var i = 0
+        while (i < totalPoints) {
+            val idx = i * 4
+            val x = buf.get(idx)
+            val y = buf.get(idx + 1)
+            val z = buf.get(idx + 2)
+            val conf = buf.get(idx + 3)
+            if (conf > 0.1f && x.isFinite() && y.isFinite() && z.isFinite()) {
+                selected.add(x)
+                selected.add(y)
+                selected.add(z)
+                selected.add(conf)
+            }
+            i += step
+        }
+        return if (selected.isEmpty()) null else selected.toFloatArray()
     }
 
     private fun copyCameraImage(image: Image): CameraCopy {
@@ -574,6 +627,7 @@ class FrameCaptureManager(
             bytesWritten += addedBytes
             lastMeanLuma = meanLuma
             lastDepthValidRatio = depthValidRatio
+            record.pointCloud?.let { pointCloudCount += it.size / 4 }
         }
         emit(progressMap())
     }
@@ -633,6 +687,11 @@ class FrameCaptureManager(
                         put("pixelStride", confidence.pixelStride)
                     })
                 }
+            }
+            record.pointCloud?.let { cloud ->
+                put("pointCloud", JSONArray().apply {
+                    cloud.forEach { put(it.toDouble()) }
+                })
             }
             put("quality", JSONObject().apply {
                 put("meanLuma", meanLuma)

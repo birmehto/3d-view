@@ -18,11 +18,13 @@ class ScannerBridge {
   final MethodChannel _methodChannel;
   final EventChannel _eventChannel;
 
-  static bool get _isAndroid =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  static bool get _isMobileNative =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
 
   Stream<ScannerEvent> get events {
-    if (!_isAndroid) return Stream<ScannerEvent>.empty();
+    if (!_isMobileNative) return Stream<ScannerEvent>.empty();
     return _eventChannel.receiveBroadcastStream().map((dynamic event) {
       if (event is Map) {
         return ScannerEvent.fromMap(Map<Object?, Object?>.from(event));
@@ -32,10 +34,10 @@ class ScannerBridge {
   }
 
   Future<ScannerCapabilities> checkCapabilities() async {
-    if (!_isAndroid) {
+    if (!_isMobileNative) {
       return ScannerCapabilities.unavailable(
-        '3D scanning is implemented for Android only. '
-        'Run this app on a supported ARCore device.',
+        'Live camera scanning requires an Android or iOS device. '
+        'You can still view 3D models or create a sample 3D scan from Home.',
       );
     }
     try {
@@ -55,7 +57,7 @@ class ScannerBridge {
   }
 
   Future<bool> requestCameraPermission() async {
-    if (!_isAndroid) return false;
+    if (!_isMobileNative) return false;
     return await _invoke<bool>('requestCameraPermission') ?? false;
   }
 
@@ -112,10 +114,10 @@ class ScannerBridge {
   Future<void> disposeSession() => _invoke<void>('disposeSession');
 
   Future<T?> _invoke<T>(String method, [Object? arguments]) async {
-    if (!_isAndroid) {
+    if (!_isMobileNative) {
       throw const ScannerException(
-        'not_android',
-        'The native scanner is only available on Android.',
+        'unsupported_platform',
+        'Live camera capture requires an Android or iOS device.',
       );
     }
     try {

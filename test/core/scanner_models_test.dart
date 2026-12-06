@@ -58,6 +58,32 @@ void main() {
       expect(caps.canScan, isTrue);
       expect(caps.blockingReason, isNull);
       expect(caps.deviceModel, 'samsung SM-S911B');
+      expect(caps.availableModes, [CaptureMode.depthAr]);
+    });
+
+    test('parses availableModes and hardware flags when provided', () {
+      final caps = ScannerCapabilities.fromMap({
+        'arcoreStatus': 'SUPPORTED_INSTALLED',
+        'arcoreAvailable': true,
+        'arcoreInstalled': true,
+        'arcoreSessionUsable': true,
+        'depthSupported': true,
+        'captureMode': 'depth_ar',
+        'availableModes': ['depth_ar', 'rgb_ar', 'rgb_camera'],
+        'cameraPermissionGranted': true,
+        'cameraPresent': true,
+        'hasBackCamera': true,
+        'hasFrontCamera': true,
+        'memorySufficient': true,
+      });
+
+      expect(caps.availableModes, [
+        CaptureMode.depthAr,
+        CaptureMode.rgbAr,
+        CaptureMode.rgbCamera,
+      ]);
+      expect(caps.hasFrontCamera, isTrue);
+      expect(caps.arcoreSessionUsable, isTrue);
     });
 
     test('falls back to ARCore RGB when depth is unsupported', () {

@@ -217,7 +217,8 @@ class ScannerPlugin(private val activity: Activity) :
 
         try {
             result.success(
-                sessionManager.initialize() + mapOf("captureMode" to mode),
+                sessionManager.initialize(enableDepth = mode == "depth_ar") +
+                    mapOf("captureMode" to mode),
             )
         } catch (e: SecurityException) {
             result.error("camera_permission_denied", e.message, null)

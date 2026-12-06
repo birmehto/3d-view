@@ -59,6 +59,38 @@ class ScanController extends Notifier<ScanState> {
     }
   }
 
+  /// Falls back to CameraX/AVFoundation standard RGB mode if ARCore fails
+  /// to initialize on a particular device at runtime.
+  Future<void> fallbackToStandardCamera() async {
+    final project = _project;
+    if (project == null) return;
+    await _subscription?.cancel();
+    _subscription = null;
+    try {
+      await _repository.disposeSession();
+    } catch (_) {}
+
+    final updated = ScanProject(
+      id: project.id,
+      name: project.name,
+      createdAt: project.createdAt,
+      updatedAt: DateTime.now(),
+      status: project.status,
+      frameCount: project.frameCount,
+      storagePath: project.storagePath,
+      captureMode: CaptureMode.rgbCamera,
+      thumbnailPath: project.thumbnailPath,
+    );
+    await ref
+        .read(projectRepositoryProvider)
+        .updateCaptureMode(project.id, CaptureMode.rgbCamera);
+    ref.invalidate(projectByIdProvider(project.id));
+    ref.invalidate(projectsProvider);
+
+    state = const ScanState();
+    await initialize(updated);
+  }
+
   Future<void> togglePause() async {
     if (state.phase == ScanPhase.scanning) {
       state = state.copyWith(phase: ScanPhase.paused);

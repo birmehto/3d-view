@@ -4,6 +4,7 @@ import '../features/projects/presentation/home_screen.dart';
 import '../features/projects/presentation/project_details_screen.dart';
 import '../features/scanner/presentation/new_scan_screen.dart';
 import '../features/scanner/presentation/scan_screen.dart';
+import '../features/viewer3d/presentation/model_3d_screen.dart';
 
 final appRouter = GoRouter(
   initialLocation: '/',
@@ -22,6 +23,11 @@ final appRouter = GoRouter(
       path: '/projects/:projectId',
       builder: (context, state) =>
           ProjectDetailsScreen(projectId: state.pathParameters['projectId']!),
+    ),
+    GoRoute(
+      path: '/projects/:projectId/view3d',
+      builder: (context, state) =>
+          Model3DScreen(projectId: state.pathParameters['projectId']!),
     ),
   ],
 );

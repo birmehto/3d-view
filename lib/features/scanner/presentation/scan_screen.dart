@@ -160,6 +160,11 @@ class _ScanSessionViewState extends ConsumerState<_ScanSessionView> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(scanControllerProvider);
+    final activeMode = state.captureMode == CaptureMode.none
+        ? widget.project.captureMode
+        : state.captureMode;
+    final size = MediaQuery.sizeOf(context);
+    final isLandscapeWide = size.width > size.height && size.width > 640;
 
     return PopScope(
       canPop: false,
@@ -171,7 +176,7 @@ class _ScanSessionViewState extends ConsumerState<_ScanSessionView> {
         body: Stack(
           children: [
             Positioned.fill(
-              child: widget.project.captureMode == CaptureMode.rgbCamera
+              child: activeMode == CaptureMode.rgbCamera
                   ? const CameraPreview()
                   : const ArPreview(),
             ),
@@ -197,25 +202,58 @@ class _ScanSessionViewState extends ConsumerState<_ScanSessionView> {
             SafeArea(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                child: Column(
-                  children: [
-                    _TopBar(
-                      projectName: widget.project.name,
-                      state: state,
-                      onBack: _confirmExit,
-                    ),
-                    const Spacer(),
-                    if (state.errorMessage != null) ...[
-                      _ErrorBanner(message: state.errorMessage!),
-                      const SizedBox(height: 10),
-                    ],
-                    _BottomPanel(
-                      state: state,
-                      onTogglePause: _togglePause,
-                      onFinish: _finish,
-                    ),
-                  ],
-                ),
+                child: isLandscapeWide
+                    ? Row(
+                        children: [
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.topLeft,
+                              child: _TopBar(
+                                projectName: widget.project.name,
+                                state: state,
+                                onBack: _confirmExit,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 16),
+                          SizedBox(
+                            width: 340,
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                if (state.errorMessage != null) ...[
+                                  _ErrorBanner(message: state.errorMessage!),
+                                  const SizedBox(height: 10),
+                                ],
+                                _BottomPanel(
+                                  state: state,
+                                  onTogglePause: _togglePause,
+                                  onFinish: _finish,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      )
+                    : Column(
+                        children: [
+                          _TopBar(
+                            projectName: widget.project.name,
+                            state: state,
+                            onBack: _confirmExit,
+                          ),
+                          const Spacer(),
+                          if (state.errorMessage != null) ...[
+                            _ErrorBanner(message: state.errorMessage!),
+                            const SizedBox(height: 10),
+                          ],
+                          _BottomPanel(
+                            state: state,
+                            onTogglePause: _togglePause,
+                            onFinish: _finish,
+                          ),
+                        ],
+                      ),
               ),
             ),
             if (state.isBusy) _BusyOverlay(phase: state.phase),
@@ -223,6 +261,10 @@ class _ScanSessionViewState extends ConsumerState<_ScanSessionView> {
               _FailureOverlay(
                 message:
                     state.errorMessage ?? 'The AR session could not start.',
+                canFallbackToCamera: activeMode.usesArCore,
+                onFallbackToCamera: () => ref
+                    .read(scanControllerProvider.notifier)
+                    .fallbackToStandardCamera(),
                 onDiscard: _discardAndGoHome,
               ),
           ],
@@ -510,9 +552,16 @@ class _BusyOverlay extends StatelessWidget {
 }
 
 class _FailureOverlay extends StatelessWidget {
-  const _FailureOverlay({required this.message, required this.onDiscard});
+  const _FailureOverlay({
+    required this.message,
+    required this.canFallbackToCamera,
+    required this.onFallbackToCamera,
+    required this.onDiscard,
+  });
 
   final String message;
+  final bool canFallbackToCamera;
+  final VoidCallback onFallbackToCamera;
   final VoidCallback onDiscard;
 
   @override
@@ -524,34 +573,51 @@ class _FailureOverlay extends StatelessWidget {
         child: Center(
           child: Padding(
             padding: const EdgeInsets.all(28),
-            child: Container(
-              padding: const EdgeInsets.all(22),
-              decoration: BoxDecoration(
-                color: scheme.surface,
-                borderRadius: BorderRadius.circular(24),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.error_outline, size: 42, color: scheme.error),
-                  const SizedBox(height: 14),
-                  Text(
-                    'Scanning could not start',
-                    style: Theme.of(context).textTheme.titleLarge,
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    message,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: scheme.onSurfaceVariant),
-                  ),
-                  const SizedBox(height: 20),
-                  FilledButton(
-                    onPressed: onDiscard,
-                    child: const Text('Back to setup'),
-                  ),
-                ],
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Container(
+                padding: const EdgeInsets.all(22),
+                decoration: BoxDecoration(
+                  color: scheme.surface,
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.error_outline, size: 42, color: scheme.error),
+                    const SizedBox(height: 14),
+                    Text(
+                      'Scanning could not start',
+                      style: Theme.of(context).textTheme.titleLarge,
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      message,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: scheme.onSurfaceVariant),
+                    ),
+                    const SizedBox(height: 20),
+                    if (canFallbackToCamera) ...[
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          onPressed: onFallbackToCamera,
+                          icon: const Icon(Icons.photo_camera_outlined),
+                          label: const Text('Use standard camera'),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton(
+                        onPressed: onDiscard,
+                        child: const Text('Back to setup'),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

@@ -18,6 +18,7 @@ class NewScanScreen extends ConsumerStatefulWidget {
 class _NewScanScreenState extends ConsumerState<NewScanScreen>
     with WidgetsBindingObserver {
   late final TextEditingController _nameController;
+  CaptureMode? _selectedMode;
   bool _creating = false;
   bool _requestingPermission = false;
   bool _installingArCore = false;
@@ -91,13 +92,16 @@ class _NewScanScreenState extends ConsumerState<NewScanScreen>
     }
   }
 
-  Future<void> _startScan(ScannerCapabilities capabilities) async {
+  Future<void> _startScan(
+    ScannerCapabilities capabilities,
+    CaptureMode mode,
+  ) async {
     if (!capabilities.canScan || _creating) return;
     setState(() => _creating = true);
     try {
       final project = await ref
           .read(projectRepositoryProvider)
-          .create(_nameController.text, capabilities.captureMode);
+          .create(_nameController.text, mode);
       ref.invalidate(projectsProvider);
       if (!mounted) return;
       context.go('/scan/live/${project.id}');
@@ -126,17 +130,31 @@ class _NewScanScreenState extends ConsumerState<NewScanScreen>
           message: error.toString(),
           onRetry: () => ref.invalidate(scannerCapabilitiesProvider),
         ),
-        data: (caps) => _SetupBody(
-          capabilities: caps,
-          nameController: _nameController,
-          creating: _creating,
-          requestingPermission: _requestingPermission,
-          installingArCore: _installingArCore,
-          onGrantPermission: _grantPermission,
-          onInstallArCore: _installArCore,
-          onCheckAgain: () => ref.invalidate(scannerCapabilitiesProvider),
-          onStart: () => _startScan(caps),
-        ),
+        data: (caps) {
+          final activeMode =
+              (_selectedMode != null &&
+                  caps.availableModes.contains(_selectedMode))
+              ? _selectedMode!
+              : caps.captureMode;
+          return Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 640),
+              child: _SetupBody(
+                capabilities: caps,
+                selectedMode: activeMode,
+                onModeChanged: (mode) => setState(() => _selectedMode = mode),
+                nameController: _nameController,
+                creating: _creating,
+                requestingPermission: _requestingPermission,
+                installingArCore: _installingArCore,
+                onGrantPermission: _grantPermission,
+                onInstallArCore: _installArCore,
+                onCheckAgain: () => ref.invalidate(scannerCapabilitiesProvider),
+                onStart: () => _startScan(caps, activeMode),
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -145,6 +163,8 @@ class _NewScanScreenState extends ConsumerState<NewScanScreen>
 class _SetupBody extends StatelessWidget {
   const _SetupBody({
     required this.capabilities,
+    required this.selectedMode,
+    required this.onModeChanged,
     required this.nameController,
     required this.creating,
     required this.requestingPermission,
@@ -156,6 +176,8 @@ class _SetupBody extends StatelessWidget {
   });
 
   final ScannerCapabilities capabilities;
+  final CaptureMode selectedMode;
+  final ValueChanged<CaptureMode> onModeChanged;
   final TextEditingController nameController;
   final bool creating;
   final bool requestingPermission;
@@ -197,8 +219,10 @@ class _SetupBody extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Android API ${capabilities.androidSdk}'
-                      '${capabilities.arcoreVersion != null ? ' · ARCore ${capabilities.arcoreVersion}' : ''}',
+                      capabilities.androidSdk > 0
+                          ? 'Android API ${capabilities.androidSdk}'
+                                '${capabilities.arcoreVersion != null ? ' · ARCore ${capabilities.arcoreVersion}' : ''}'
+                          : 'Device check complete',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: scheme.onSurfaceVariant,
                       ),
@@ -210,7 +234,11 @@ class _SetupBody extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 16),
-        _CaptureModeCard(capabilities: capabilities),
+        _CaptureModeCard(
+          mode: selectedMode,
+          availableModes: capabilities.availableModes,
+          onModeChanged: onModeChanged,
+        ),
         const SizedBox(height: 24),
         Text(
           'DEVICE CHECK',
@@ -465,15 +493,20 @@ class _BlockingCard extends StatelessWidget {
 }
 
 class _CaptureModeCard extends StatelessWidget {
-  const _CaptureModeCard({required this.capabilities});
+  const _CaptureModeCard({
+    required this.mode,
+    required this.availableModes,
+    required this.onModeChanged,
+  });
 
-  final ScannerCapabilities capabilities;
+  final CaptureMode mode;
+  final List<CaptureMode> availableModes;
+  final ValueChanged<CaptureMode> onModeChanged;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final mode = capabilities.captureMode;
     final color = mode.hasDepth ? scheme.primary : scheme.tertiary;
 
     return Container(
@@ -483,37 +516,57 @@ class _CaptureModeCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: color.withValues(alpha: 0.32)),
       ),
-      child: Row(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
-            mode.hasDepth
-                ? Icons.view_in_ar_outlined
-                : Icons.photo_camera_outlined,
-            color: color,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                mode.hasDepth
+                    ? Icons.view_in_ar_outlined
+                    : Icons.photo_camera_outlined,
+                color: color,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Capture mode · ${mode.label}',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      mode.description,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        height: 1.45,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          if (availableModes.length > 1) ...[
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
               children: [
-                Text(
-                  'Capture mode · ${mode.label}',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
+                for (final option in availableModes)
+                  ChoiceChip(
+                    label: Text(option.label),
+                    selected: option == mode,
+                    onSelected: (_) => onModeChanged(option),
                   ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  mode.description,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                    height: 1.45,
-                  ),
-                ),
               ],
             ),
-          ),
+          ],
         ],
       ),
     );

@@ -3,10 +3,26 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../application/projects_controller.dart';
+import '../data/project_repository.dart';
 import 'widgets/project_card.dart';
 
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
+
+  Future<void> _createSample(BuildContext context, WidgetRef ref) async {
+    try {
+      final project = await ref.read(projectRepositoryProvider).createSample();
+      ref.invalidate(projectsProvider);
+      if (context.mounted) {
+        context.push('/projects/${project.id}');
+      }
+    } catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(error.toString())));
+    }
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -28,7 +44,19 @@ class HomeScreen extends ConsumerWidget {
             onPressed: () => ref.read(projectsProvider.notifier).refresh(),
             icon: const Icon(Icons.refresh),
           ),
-          const SizedBox(width: 8),
+          PopupMenuButton<String>(
+            tooltip: 'More',
+            onSelected: (value) {
+              if (value == 'sample') _createSample(context, ref);
+            },
+            itemBuilder: (context) => const [
+              PopupMenuItem(
+                value: 'sample',
+                child: Text('Try sample 3D scan'),
+              ),
+            ],
+          ),
+          const SizedBox(width: 4),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
@@ -45,18 +73,28 @@ class HomeScreen extends ConsumerWidget {
         data: (items) => RefreshIndicator(
           onRefresh: () => ref.read(projectsProvider.notifier).refresh(),
           child: items.isEmpty
-              ? const _EmptyState()
-              : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 104),
-                  itemCount: items.length + 1,
-                  itemBuilder: (context, index) {
-                    if (index == 0) return const _ListHeader();
-                    final project = items[index - 1];
-                    return ProjectCard(
-                      project: project,
-                      onTap: () => context.push('/projects/${project.id}'),
-                    );
-                  },
+              ? _EmptyState(onTrySample: () => _createSample(context, ref))
+              : Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 760),
+                    child: ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 104),
+                      itemCount: items.length + 1,
+                      itemBuilder: (context, index) {
+                        if (index == 0) return const _ListHeader();
+                        final project = items[index - 1];
+                        return ProjectCard(
+                          project: project,
+                          onTap: () => context.push('/projects/${project.id}'),
+                          onOpen3D: project.frameCount > 0
+                              ? () => context.push(
+                                  '/projects/${project.id}/view3d',
+                                )
+                              : null,
+                        );
+                      },
+                    ),
+                  ),
                 ),
         ),
       ),
@@ -85,7 +123,9 @@ class _ListHeader extends StatelessWidget {
 }
 
 class _EmptyState extends StatelessWidget {
-  const _EmptyState();
+  const _EmptyState({required this.onTrySample});
+
+  final VoidCallback onTrySample;
 
   @override
   Widget build(BuildContext context) {
@@ -139,6 +179,12 @@ class _EmptyState extends StatelessWidget {
                     onPressed: () => context.push('/scan/setup'),
                     icon: const Icon(Icons.add_a_photo_outlined),
                     label: const Text('Start a scan'),
+                  ),
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    onPressed: onTrySample,
+                    icon: const Icon(Icons.view_in_ar_outlined),
+                    label: const Text('Try sample 3D scan'),
                   ),
                 ],
               ),

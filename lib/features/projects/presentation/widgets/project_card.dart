@@ -1,7 +1,10 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/utils/formatters.dart';
 import '../../../../core/widgets/status_pill.dart';
+import '../../../viewer3d/data/reconstruction_engine.dart';
 import '../../domain/scan_project.dart';
 
 class ProjectStatusPill extends StatelessWidget {
@@ -28,12 +31,18 @@ class ProjectStatusPill extends StatelessWidget {
   }
 }
 
-/// One row in the project card: name, frame count, date.
+/// One row in the project card: thumbnail, name, frame count, date, 3D shortcut.
 class ProjectCard extends StatelessWidget {
-  const ProjectCard({super.key, required this.project, required this.onTap});
+  const ProjectCard({
+    super.key,
+    required this.project,
+    required this.onTap,
+    this.onOpen3D,
+  });
 
   final ScanProject project;
   final VoidCallback onTap;
+  final VoidCallback? onOpen3D;
 
   @override
   Widget build(BuildContext context) {
@@ -49,20 +58,7 @@ class ProjectCard extends StatelessWidget {
           padding: const EdgeInsets.all(16),
           child: Row(
             children: [
-              Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(
-                  color: scheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Icon(
-                  project.status.hasUsableCapture
-                      ? Icons.view_in_ar_outlined
-                      : Icons.broken_image_outlined,
-                  color: scheme.primary,
-                ),
-              ),
+              _ProjectThumb(project: project),
               const SizedBox(width: 16),
               Expanded(
                 child: Column(
@@ -89,11 +85,61 @@ class ProjectCard extends StatelessWidget {
                   ],
                 ),
               ),
+              if (onOpen3D != null && project.frameCount > 0) ...[
+                IconButton(
+                  tooltip: 'Open 3D view',
+                  onPressed: onOpen3D,
+                  icon: Icon(Icons.view_in_ar, color: scheme.primary),
+                ),
+              ],
               Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
             ],
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ProjectThumb extends StatelessWidget {
+  const _ProjectThumb({required this.project});
+
+  final ScanProject project;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return FutureBuilder<File?>(
+      future: ReconstructionEngine().findThumbnailFile(project.storagePath),
+      builder: (context, snapshot) {
+        final file = snapshot.data;
+        if (file != null) {
+          return ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: Image.file(
+              file,
+              width: 56,
+              height: 56,
+              fit: BoxFit.cover,
+              cacheWidth: 112,
+            ),
+          );
+        }
+        return Container(
+          width: 56,
+          height: 56,
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Icon(
+            project.status.hasUsableCapture || project.frameCount > 0
+                ? Icons.view_in_ar_outlined
+                : Icons.broken_image_outlined,
+            color: scheme.primary,
+          ),
+        );
+      },
     );
   }
 }

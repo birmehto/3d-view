@@ -1,8 +1,12 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/platform/scanner_models.dart';
 import '../../../core/storage/app_database.dart';
 import '../../../core/storage/project_paths.dart';
+import '../../viewer3d/data/reconstruction_math.dart';
 import '../domain/scan_project.dart';
 
 class ProjectRepository {
@@ -47,6 +51,42 @@ class ProjectRepository {
     return project;
   }
 
+  /// Creates an explicit sample 3D scan project so users on any device
+  /// (including desktops or camera-less devices) can inspect the 3D viewer.
+  Future<ScanProject> createSample() async {
+    final now = DateTime.now();
+    final id = 'sample_${now.microsecondsSinceEpoch}';
+    final paths = await ProjectPaths.create(id);
+    final sample = buildSampleModel3D();
+    await File(paths.model3dCache).writeAsBytes(sample.toBinaryBytes());
+    await File(paths.metadata).writeAsString(
+      jsonEncode({
+        'schemaVersion': 1,
+        'projectId': id,
+        'name': 'Sample Sculpture 3D',
+        'status': 'captured',
+        'captureMode': CaptureMode.depthAr.nativeValue,
+        'frameCount': sample.sourceFrameCount,
+        'isSample': true,
+      }),
+    );
+
+    final project = ScanProject(
+      id: id,
+      name: 'Sample Sculpture 3D',
+      createdAt: now,
+      updatedAt: now,
+      status: ProjectStatus.captured,
+      frameCount: sample.sourceFrameCount,
+      storagePath: paths.root,
+      captureMode: CaptureMode.depthAr,
+    );
+
+    final db = await _database.database;
+    await db.insert('projects', project.toMap());
+    return project;
+  }
+
   Future<void> markCaptured(String id, int frameCount) async {
     final db = await _database.database;
     await db.update(
@@ -68,6 +108,19 @@ class ProjectRepository {
       {
         'status': ProjectStatus.failed.name,
         'frame_count': frameCount,
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<void> updateCaptureMode(String id, CaptureMode mode) async {
+    final db = await _database.database;
+    await db.update(
+      'projects',
+      {
+        'capture_mode': mode.nativeValue,
         'updated_at': DateTime.now().millisecondsSinceEpoch,
       },
       where: 'id = ?',

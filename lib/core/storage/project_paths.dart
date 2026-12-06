@@ -23,6 +23,9 @@ class ProjectPaths {
   String get depth => p.join(root, 'depth');
   String get framesIndex => p.join(root, 'frames.jsonl');
   String get metadata => p.join(root, 'metadata.json');
+  String get model3dCache => p.join(root, 'model_3d.bin');
+  String get plyExport => p.join(root, 'model.ply');
+  String get objExport => p.join(root, 'model.obj');
 
   static Future<ProjectPaths> create(String projectId) async {
     final documents = await getApplicationDocumentsDirectory();

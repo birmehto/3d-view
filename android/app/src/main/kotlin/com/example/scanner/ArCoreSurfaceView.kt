@@ -4,9 +4,11 @@ import android.content.Context
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
+import android.os.Build
 import android.util.Log
 import android.view.Surface
 import android.view.View
+import android.view.WindowManager
 import com.google.ar.core.Coordinates2d
 import com.google.ar.core.Frame
 import com.google.ar.core.Session
@@ -69,6 +71,7 @@ class ArCoreSurfaceView(
     private var viewportHeight = 1
     private var displayRotation = Surface.ROTATION_0
     private var displayGeometryDirty = true
+    private var lastBoundSession: Session? = null
     private var lastRenderErrorMs = 0L
 
     private val quadCoords: FloatBuffer = ByteBuffer
@@ -95,6 +98,21 @@ class ArCoreSurfaceView(
 
     fun bind(newSession: Session?) {
         session = newSession
+        displayGeometryDirty = true
+    }
+
+    @Suppress("DEPRECATION")
+    private fun resolveDisplayRotation(): Int {
+        display?.let { return it.rotation }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                context.display?.let { return it.rotation }
+            } catch (_: Exception) {
+                // Non-visual context fallback below.
+            }
+        }
+        val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        return wm?.defaultDisplay?.rotation ?: Surface.ROTATION_0
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -104,7 +122,7 @@ class ArCoreSurfaceView(
         aTexCoord = GLES20.glGetAttribLocation(program, "a_TexCoord")
         uTexture = GLES20.glGetUniformLocation(program, "u_Texture")
         textureId = createExternalTexture()
-        session?.setCameraTextureName(textureId)
+        lastBoundSession = null
         displayGeometryDirty = true
     }
 
@@ -112,7 +130,7 @@ class ArCoreSurfaceView(
         viewportWidth = width.coerceAtLeast(1)
         viewportHeight = height.coerceAtLeast(1)
         GLES20.glViewport(0, 0, viewportWidth, viewportHeight)
-        displayRotation = display?.rotation ?: Surface.ROTATION_0
+        displayRotation = resolveDisplayRotation()
         displayGeometryDirty = true
     }
 
@@ -123,6 +141,11 @@ class ArCoreSurfaceView(
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
 
         try {
+            val currentRotation = resolveDisplayRotation()
+            if (currentRotation != displayRotation) {
+                displayRotation = currentRotation
+                displayGeometryDirty = true
+            }
             if (displayGeometryDirty) {
                 currentSession.setDisplayGeometry(
                     displayRotation,
@@ -132,7 +155,10 @@ class ArCoreSurfaceView(
                 displayGeometryDirty = false
             }
 
-            currentSession.setCameraTextureName(textureId)
+            if (lastBoundSession !== currentSession && textureId != 0) {
+                currentSession.setCameraTextureName(textureId)
+                lastBoundSession = currentSession
+            }
             val frame = currentSession.update()
             updateTextureCoordinates(frame)
             drawCameraBackground()

@@ -1,9 +1,14 @@
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/storage/project_paths.dart';
 import '../../../core/utils/formatters.dart';
+import '../../viewer3d/data/reconstruction_engine.dart';
+import '../../viewer3d/domain/mesh_3d.dart';
+import '../../viewer3d/presentation/widgets/model_3d_viewport.dart';
 import '../application/projects_controller.dart';
 import '../data/project_repository.dart';
 import '../domain/scan_project.dart';
@@ -21,6 +26,35 @@ class ProjectDetailsScreen extends ConsumerStatefulWidget {
 
 class _ProjectDetailsScreenState extends ConsumerState<ProjectDetailsScreen> {
   bool _deleting = false;
+  bool _exporting = false;
+
+  Future<void> _export(
+    ScanProject project,
+    Model3D model,
+    String format,
+  ) async {
+    if (_exporting) return;
+    setState(() => _exporting = true);
+    try {
+      final engine = ref.read(reconstructionEngineProvider);
+      final path = format == 'ply'
+          ? await engine.exportPly(project, model)
+          : await engine.exportObj(project, model);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text('Saved ${format.toUpperCase()} to $path')),
+        );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('Export failed: $error')));
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
 
   Future<void> _delete(ScanProject project) async {
     final confirmed = await showDialog<bool>(
@@ -88,10 +122,18 @@ class _ProjectDetailsScreenState extends ConsumerState<ProjectDetailsScreen> {
           if (value == null) {
             return const Center(child: Text('Project not found.'));
           }
-          return _DetailsBody(
-            project: value,
-            deleting: _deleting,
-            onDelete: () => _delete(value),
+          return Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720),
+              child: _DetailsBody(
+                project: value,
+                deleting: _deleting,
+                exporting: _exporting,
+                onOpen3D: () => context.push('/projects/${value.id}/view3d'),
+                onExport: (model, format) => _export(value, model, format),
+                onDelete: () => _delete(value),
+              ),
+            ),
           );
         },
       ),
@@ -99,21 +141,31 @@ class _ProjectDetailsScreenState extends ConsumerState<ProjectDetailsScreen> {
   }
 }
 
-class _DetailsBody extends StatelessWidget {
+class _DetailsBody extends ConsumerWidget {
   const _DetailsBody({
     required this.project,
     required this.deleting,
+    required this.exporting,
+    required this.onOpen3D,
+    required this.onExport,
     required this.onDelete,
   });
 
   final ScanProject project;
   final bool deleting;
+  final bool exporting;
+  final VoidCallback onOpen3D;
+  final void Function(Model3D model, String format) onExport;
   final VoidCallback onDelete;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final canBuild3D = project.frameCount > 0;
+    final modelAsync = canBuild3D
+        ? ref.watch(projectModel3DProvider(project))
+        : null;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
@@ -164,6 +216,19 @@ class _DetailsBody extends StatelessWidget {
             ],
           ),
         ),
+        if (canBuild3D && modelAsync != null) ...[
+          const SizedBox(height: 20),
+          _Model3DPreviewCard(
+            project: project,
+            modelAsync: modelAsync,
+            exporting: exporting,
+            onOpenFullScreen: onOpen3D,
+            onExport: onExport,
+            onRetry: () => ref.invalidate(projectModel3DProvider(project)),
+          ),
+          const SizedBox(height: 18),
+          _CapturedFramesStrip(storagePath: project.storagePath),
+        ],
         if (project.status == ProjectStatus.interrupted) ...[
           const SizedBox(height: 16),
           _NoticeCard(
@@ -172,7 +237,7 @@ class _DetailsBody extends StatelessWidget {
             title: 'Capture was interrupted',
             message:
                 'The app closed before this scan was finished. Frames already '
-                'written are kept on disk, but the project is not marked complete.',
+                'written are kept on disk and can still be previewed in 3D.',
           ),
         ],
         if (project.status == ProjectStatus.failed) ...[
@@ -182,7 +247,7 @@ class _DetailsBody extends StatelessWidget {
             color: scheme.error,
             title: 'No frames were captured',
             message:
-                'The session ended before any depth frames were saved. Delete '
+                'The session ended before any frames were saved. Delete '
                 'this project and try again in a well-lit, textured environment.',
           ),
         ],
@@ -213,26 +278,12 @@ class _DetailsBody extends StatelessWidget {
         const SizedBox(height: 12),
         _InfoCard(
           rows: [
-            _InfoRow(label: 'Images', value: 'images/'),
-            _InfoRow(label: 'Depth', value: 'depth/'),
-            _InfoRow(label: 'Frame index', value: 'frames.jsonl'),
-            _InfoRow(label: 'Metadata', value: 'metadata.json'),
+            const _InfoRow(label: 'Images', value: 'images/'),
+            if (project.captureMode.hasDepth)
+              const _InfoRow(label: 'Depth', value: 'depth/'),
+            const _InfoRow(label: 'Frame index', value: 'frames.jsonl'),
+            const _InfoRow(label: '3D cache', value: 'model_3d.bin'),
           ],
-        ),
-        const SizedBox(height: 22),
-        _NoticeCard(
-          icon: Icons.construction_outlined,
-          color: scheme.tertiary,
-          title: 'Capture milestone',
-          message: project.captureMode.hasDepth
-              ? 'This build captures RGB, depth, poses and intrinsics. Point '
-                    'cloud, TSDF fusion, mesh extraction, texturing and GLB '
-                    'export arrive in later milestones. No reconstruction is '
-                    'faked here.'
-              : 'This build captures RGB frames with ${project.captureMode.label}. '
-                    'Depth is not available on this device, so reconstruction '
-                    'will use photogrammetry in a later milestone. No '
-                    'reconstruction is faked here.',
         ),
         const SizedBox(height: 24),
         OutlinedButton.icon(
@@ -251,6 +302,224 @@ class _DetailsBody extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _Model3DPreviewCard extends StatelessWidget {
+  const _Model3DPreviewCard({
+    required this.project,
+    required this.modelAsync,
+    required this.exporting,
+    required this.onOpenFullScreen,
+    required this.onExport,
+    required this.onRetry,
+  });
+
+  final ScanProject project;
+  final AsyncValue<Model3D> modelAsync;
+  final bool exporting;
+  final VoidCallback onOpenFullScreen;
+  final void Function(Model3D model, String format) onExport;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.view_in_ar, size: 18, color: scheme.primary),
+              const SizedBox(width: 8),
+              Text(
+                '3D VIEW',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  letterSpacing: 1.4,
+                  color: scheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                'Drag to orbit · Pinch to zoom',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 280,
+            child: modelAsync.when(
+              loading: () => const DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Color(0xFF0A1018),
+                  borderRadius: BorderRadius.all(Radius.circular(18)),
+                ),
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      CircularProgressIndicator(),
+                      SizedBox(height: 12),
+                      Text('Building 3D model from captured frames…'),
+                    ],
+                  ),
+                ),
+              ),
+              error: (err, _) => DecoratedBox(
+                decoration: const BoxDecoration(
+                  color: Color(0xFF0A1018),
+                  borderRadius: BorderRadius.all(Radius.circular(18)),
+                ),
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('3D build error: $err'),
+                      const SizedBox(height: 8),
+                      OutlinedButton(
+                        onPressed: onRetry,
+                        child: const Text('Retry'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              data: (model) => Stack(
+                children: [
+                  Model3DViewport(model: model, compact: true),
+                  Positioned(
+                    right: 10,
+                    bottom: 10,
+                    child: FilledButton.tonalIcon(
+                      onPressed: onOpenFullScreen,
+                      icon: const Icon(Icons.open_in_full, size: 16),
+                      label: const Text('Full 3D'),
+                    ),
+                  ),
+                  Positioned(
+                    left: 10,
+                    top: 10,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.58),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '${model.method.label} · ${model.vertexCount} pts',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (modelAsync.asData?.value != null &&
+              !modelAsync.asData!.value.isEmpty) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: onOpenFullScreen,
+                    icon: const Icon(Icons.view_in_ar_outlined),
+                    label: const Text('Open 3D Viewer'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                OutlinedButton.icon(
+                  onPressed: exporting
+                      ? null
+                      : () => onExport(modelAsync.asData!.value, 'ply'),
+                  icon: const Icon(Icons.download_outlined),
+                  label: const Text('.PLY'),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  onPressed: exporting
+                      ? null
+                      : () => onExport(modelAsync.asData!.value, 'obj'),
+                  icon: const Icon(Icons.download_outlined),
+                  label: const Text('.OBJ'),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _CapturedFramesStrip extends ConsumerWidget {
+  const _CapturedFramesStrip({required this.storagePath});
+
+  final String storagePath;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return FutureBuilder<List<File>>(
+      future: ref
+          .read(reconstructionEngineProvider)
+          .listCapturedImages(storagePath, limit: 12),
+      builder: (context, snapshot) {
+        final files = snapshot.data ?? const [];
+        if (files.isEmpty) return const SizedBox.shrink();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'CAPTURED FRAMES',
+              style: theme.textTheme.labelMedium?.copyWith(
+                letterSpacing: 1.4,
+                color: scheme.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              height: 84,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: files.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 8),
+                itemBuilder: (context, index) => ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Image.file(
+                    files[index],
+                    width: 84,
+                    height: 84,
+                    fit: BoxFit.cover,
+                    cacheWidth: 168,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

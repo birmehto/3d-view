@@ -84,6 +84,17 @@ enum CaptureMode {
       this == CaptureMode.depthAr || this == CaptureMode.rgbAr;
 }
 
+List<CaptureMode> _parseModes(Object? raw, CaptureMode primary) {
+  if (raw is List) {
+    final parsed = raw
+        .map(CaptureMode.parse)
+        .where((m) => m != CaptureMode.none)
+        .toList(growable: false);
+    if (parsed.isNotEmpty) return parsed;
+  }
+  return primary.canScan ? [primary] : const [];
+}
+/// only considered available when ARCore reports DepthMode.AUTOMATIC support.
 /// Runtime device report. Nothing is assumed about the device model: depth is
 /// only considered available when ARCore reports DepthMode.AUTOMATIC support.
 class ScannerCapabilities {
@@ -104,20 +115,33 @@ class ScannerCapabilities {
     required this.deviceModel,
     required this.androidSdk,
     required this.arcoreVersion,
+    this.arcoreSessionUsable = true,
+    this.availableModes = const [],
+    this.hasBackCamera = true,
+    this.hasFrontCamera = false,
     this.platformMessage,
   });
 
   factory ScannerCapabilities.fromMap(Map<Object?, Object?> map) {
     final depth = map['depthSupported'];
+    final captureMode = CaptureMode.parse(map['captureMode']);
     return ScannerCapabilities(
       arcoreStatus: ArCoreStatus.parse(map['arcoreStatus']),
       arcoreAvailable: _asBool(map['arcoreAvailable']),
       arcoreInstalled: _asBool(map['arcoreInstalled']),
+      arcoreSessionUsable: map['arcoreSessionUsable'] is bool
+          ? map['arcoreSessionUsable'] as bool
+          : _asBool(map['arcoreInstalled']),
       depthSupported: depth is bool ? depth : null,
       depthProbeError: _asString(map['depthProbeError']),
-      captureMode: CaptureMode.parse(map['captureMode']),
+      captureMode: captureMode,
+      availableModes: _parseModes(map['availableModes'], captureMode),
       cameraPermissionGranted: _asBool(map['cameraPermissionGranted']),
       cameraPresent: _asBool(map['cameraPresent']),
+      hasBackCamera: map['hasBackCamera'] is bool
+          ? map['hasBackCamera'] as bool
+          : _asBool(map['cameraPresent']),
+      hasFrontCamera: _asBool(map['hasFrontCamera']),
       totalMemoryMb: _asInt(map['totalMemoryMb']),
       availableMemoryMb: _asInt(map['availableMemoryMb']),
       lowRamDevice: _asBool(map['lowRamDevice']),
@@ -134,11 +158,15 @@ class ScannerCapabilities {
       arcoreStatus: ArCoreStatus.unknown,
       arcoreAvailable: false,
       arcoreInstalled: false,
+      arcoreSessionUsable: false,
       depthSupported: null,
       depthProbeError: null,
       captureMode: CaptureMode.none,
+      availableModes: const [],
       cameraPermissionGranted: false,
       cameraPresent: false,
+      hasBackCamera: false,
+      hasFrontCamera: false,
       totalMemoryMb: 0,
       availableMemoryMb: 0,
       lowRamDevice: false,
@@ -154,11 +182,15 @@ class ScannerCapabilities {
   final ArCoreStatus arcoreStatus;
   final bool arcoreAvailable;
   final bool arcoreInstalled;
+  final bool arcoreSessionUsable;
   final bool? depthSupported;
   final String? depthProbeError;
   final CaptureMode captureMode;
+  final List<CaptureMode> availableModes;
   final bool cameraPermissionGranted;
   final bool cameraPresent;
+  final bool hasBackCamera;
+  final bool hasFrontCamera;
   final int totalMemoryMb;
   final int availableMemoryMb;
   final bool lowRamDevice;
@@ -221,6 +253,7 @@ class ScanProgress {
     this.meanLuma = 0,
     this.depthValidRatio = 0,
     this.captureIntervalMs = 500,
+    this.pointCloudCount = 0,
   });
 
   factory ScanProgress.fromMap(Map<Object?, Object?> map) {
@@ -234,6 +267,7 @@ class ScanProgress {
       meanLuma: _asDouble(map['meanLuma']),
       depthValidRatio: _asDouble(map['depthValidRatio']),
       captureIntervalMs: _asInt(map['captureIntervalMs']),
+      pointCloudCount: _asInt(map['pointCloudCount']),
     );
   }
 
@@ -246,6 +280,7 @@ class ScanProgress {
   final double meanLuma;
   final double depthValidRatio;
   final int captureIntervalMs;
+  final int pointCloudCount;
 
   Duration get elapsed => Duration(milliseconds: elapsedMs);
 
@@ -259,6 +294,7 @@ class ScanProgress {
     double? meanLuma,
     double? depthValidRatio,
     int? captureIntervalMs,
+    int? pointCloudCount,
   }) {
     return ScanProgress(
       isActive: isActive ?? this.isActive,
@@ -271,6 +307,7 @@ class ScanProgress {
       meanLuma: meanLuma ?? this.meanLuma,
       depthValidRatio: depthValidRatio ?? this.depthValidRatio,
       captureIntervalMs: captureIntervalMs ?? this.captureIntervalMs,
+      pointCloudCount: pointCloudCount ?? this.pointCloudCount,
     );
   }
 }

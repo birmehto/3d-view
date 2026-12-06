@@ -1,6 +1,8 @@
 package com.example.scanner
 
 import android.app.Activity
+import android.app.ActivityManager
+import android.content.Context
 import android.graphics.ImageFormat
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -20,8 +22,8 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedWriter
 import java.io.File
@@ -38,8 +40,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * RGB-only fallback capture for devices without ARCore (or without the Depth
  * API). CameraX delivers frames; device orientation comes from the rotation
  * vector sensor. There is no metric camera pose here, so later reconstruction
- * must use photogrammetry/SfM rather than depth fusion. Nothing is fabricated:
- * frames are tagged captureMode=rgb_camera and poseSource=imu.
+ * uses photogrammetry/parallax estimation rather than metric depth fusion.
+ * Nothing is fabricated: frames are tagged captureMode=rgb_camera and poseSource=imu.
  */
 class RgbCaptureManager(
     private val activity: Activity,
@@ -51,7 +53,8 @@ class RgbCaptureManager(
         private const val JPEG_QUALITY = 92
         private const val TARGET_WIDTH = 1280
         private const val TARGET_HEIGHT = 720
-        private const val TRACKING_EMIT_INTERVAL_MS = 500L
+        private const val LOW_RAM_WIDTH = 960
+        private const val LOW_RAM_HEIGHT = 540
     }
 
     private data class Intrinsics(
@@ -110,7 +113,6 @@ class RgbCaptureManager(
     private var nextIndex = 1
     private var writer: BufferedWriter? = null
     private var executor: ExecutorService? = null
-    private var lastTrackingEmitMs = 0L
 
     private var previewView: PreviewView? = null
     private var cameraProvider: ProcessCameraProvider? = null
@@ -127,13 +129,25 @@ class RgbCaptureManager(
     private val sensorManager =
         activity.getSystemService(Activity.SENSOR_SERVICE) as SensorManager
     private var rotationSensor: Sensor? = null
+
+    @Volatile
     private var latestOrientation: FloatArray? = null
+
+    @Volatile
     private var latestOrientationNs = 0L
 
     private val sensorListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
-            if (event.sensor.type == Sensor.TYPE_ROTATION_VECTOR) {
-                latestOrientation = event.values.copyOf(4)
+            if (
+                event.sensor.type == Sensor.TYPE_ROTATION_VECTOR ||
+                event.sensor.type == Sensor.TYPE_GAME_ROTATION_VECTOR ||
+                event.sensor.type == Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR
+            ) {
+                // getQuaternionFromVector returns [w, x, y, z] regardless of
+                // whether the hardware vector exposes 3, 4, or 5 elements.
+                val wxyz = FloatArray(4)
+                SensorManager.getQuaternionFromVector(wxyz, event.values)
+                latestOrientation = floatArrayOf(wxyz[1], wxyz[2], wxyz[3], wxyz[0])
                 latestOrientationNs = event.timestamp
             }
         }
@@ -142,13 +156,18 @@ class RgbCaptureManager(
     }
 
     fun initialize() {
+        registerOrientationSensor()
         if (cameraProvider != null) {
             maybeBind()
+            emit(
+                mapOf(
+                    "type" to "session",
+                    "state" to "initialized",
+                    "captureMode" to "rgb_camera",
+                    "depthSupported" to false,
+                ),
+            )
             return
-        }
-        rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
-        rotationSensor?.let {
-            sensorManager.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_GAME)
         }
         val future = ProcessCameraProvider.getInstance(activity)
         future.addListener({
@@ -168,6 +187,17 @@ class RgbCaptureManager(
                 emitError("camera_initialize_failed", e)
             }
         }, ContextCompat.getMainExecutor(activity))
+    }
+
+    private fun registerOrientationSensor() {
+        if (rotationSensor != null) return
+        val sensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+            ?: sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+            ?: sensorManager.getDefaultSensor(Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR)
+        rotationSensor = sensor
+        sensor?.let {
+            sensorManager.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_GAME)
+        }
     }
 
     fun attachView(view: PreviewView) {
@@ -203,10 +233,32 @@ class RgbCaptureManager(
         analysisExecutor.shutdown()
     }
 
+    private fun isActivityResumed(): Boolean {
+        val owner = activity as? LifecycleOwner ?: return activityResumed
+        return activityResumed || owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+    }
+
+    private fun chooseCameraSelector(provider: ProcessCameraProvider): CameraSelector {
+        if (provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) {
+            return CameraSelector.DEFAULT_BACK_CAMERA
+        }
+        if (provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)) {
+            return CameraSelector.DEFAULT_FRONT_CAMERA
+        }
+        return CameraSelector.Builder().build()
+    }
+
     private fun maybeBind() {
         val provider = cameraProvider ?: return
         val view = previewView ?: return
-        if (!activityResumed || bound) return
+        if (!isActivityResumed() || bound) return
+
+        val activityManager = activity.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val targetSize = if (activityManager.isLowRamDevice) {
+            android.util.Size(LOW_RAM_WIDTH, LOW_RAM_HEIGHT)
+        } else {
+            android.util.Size(TARGET_WIDTH, TARGET_HEIGHT)
+        }
 
         val preview = Preview.Builder().build().apply {
             setSurfaceProvider(view.surfaceProvider)
@@ -218,7 +270,7 @@ class RgbCaptureManager(
                 ResolutionSelector.Builder()
                     .setResolutionStrategy(
                         ResolutionStrategy(
-                            android.util.Size(TARGET_WIDTH, TARGET_HEIGHT),
+                            targetSize,
                             ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
                         ),
                     )
@@ -228,9 +280,10 @@ class RgbCaptureManager(
             .apply { setAnalyzer(analysisExecutor, ::analyze) }
 
         try {
+            val selector = chooseCameraSelector(provider)
             val camera = provider.bindToLifecycle(
                 activity as LifecycleOwner,
-                CameraSelector.DEFAULT_BACK_CAMERA,
+                selector,
                 preview,
                 analysis,
             )
@@ -327,7 +380,6 @@ class RgbCaptureManager(
         this.droppedFrames = 0
         this.bytesWritten = 0L
         this.lastMeanLuma = 0.0
-        this.lastTrackingEmitMs = 0L
         this.finishing = false
         this.active = true
         this.writer = BufferedWriter(FileWriter(indexFile, true))
@@ -424,11 +476,14 @@ class RgbCaptureManager(
         val sensorWidth = sensorWidthMm
         val sensorHeight = sensorHeightMm
         if (focal == null || sensorWidth == null || sensorHeight == null ||
-            sensorWidth <= 0f || sensorHeight <= 0f
+            focal <= 0f || sensorWidth <= 0f || sensorHeight <= 0f
         ) {
+            // Fall back to an approximate ~60 deg horizontal FOV so 3D
+            // unprojection never divides by zero on virtual/emulated cameras.
+            val approxFocal = width * 0.8660254
             return Intrinsics(
-                fx = 0.0,
-                fy = 0.0,
+                fx = approxFocal,
+                fy = approxFocal,
                 cx = width / 2.0,
                 cy = height / 2.0,
                 width = width,

@@ -2,6 +2,8 @@ package com.example.scanner
 
 import android.app.Activity
 import android.util.Log
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import com.google.ar.core.Config
 import com.google.ar.core.Session
 import com.google.ar.core.exceptions.CameraNotAvailableException
@@ -43,7 +45,7 @@ class ArSessionManager(
     fun isSessionResumed(): Boolean = sessionResumed
 
     @Synchronized
-    fun initialize(): Map<String, Any?> {
+    fun initialize(enableDepth: Boolean = true): Map<String, Any?> {
         session?.let { return statusMap() }
 
         if (!CapabilityChecker.hasCameraPermission(activity)) {
@@ -57,7 +59,7 @@ class ArSessionManager(
             focusMode = Config.FocusMode.AUTO
             // Object scanning does not use plane detection; disabling it saves CPU.
             planeFindingMode = Config.PlaneFindingMode.DISABLED
-            depthMode = if (depthSupported) {
+            depthMode = if (enableDepth && depthSupported) {
                 Config.DepthMode.AUTOMATIC
             } else {
                 Config.DepthMode.DISABLED
@@ -168,10 +170,15 @@ class ArSessionManager(
         "cameraConfig" to cameraConfigMap(),
     )
 
+    private fun isActivityResumed(): Boolean {
+        val owner = activity as? LifecycleOwner ?: return activityResumed
+        return activityResumed || owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+    }
+
     private fun maybeResume() {
         val currentSession = session ?: return
         val view = surfaceView ?: return
-        if (!activityResumed || sessionResumed) return
+        if (!isActivityResumed() || sessionResumed) return
 
         try {
             currentSession.resume()
