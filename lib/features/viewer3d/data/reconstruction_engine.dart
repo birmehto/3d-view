@@ -14,6 +14,16 @@ import '../../projects/domain/scan_project.dart';
 import '../domain/mesh_3d.dart';
 import 'reconstruction_math.dart';
 
+class CapturedFrameThumb {
+  const CapturedFrameThumb({
+    required this.file,
+    required this.rotationDegrees,
+  });
+
+  final File file;
+  final int rotationDegrees;
+}
+
 class ReconstructionEngine {
   Future<Model3D?> loadCached(String storagePath) async {
     final paths = ProjectPaths.forStoragePath(storagePath);
@@ -123,6 +133,54 @@ class ReconstructionEngine {
     final file = File(paths.objExport);
     await file.writeAsString(model.toObjString());
     return file.path;
+  }
+
+  Future<List<CapturedFrameThumb>> listCapturedFrameThumbs(
+    String storagePath, {
+    int limit = 16,
+  }) async {
+    final paths = ProjectPaths.forStoragePath(storagePath);
+    final rotations = <String, int>{};
+    final indexFile = File(paths.framesIndex);
+    if (await indexFile.exists()) {
+      try {
+        for (final raw in await indexFile.readAsLines()) {
+          final trimmed = raw.trim();
+          if (trimmed.isEmpty) continue;
+          final rec = jsonDecode(trimmed);
+          if (rec is Map) {
+            final img = rec['image'] as String?;
+            if (img == null) continue;
+            final rot = (rec['rotationDegrees'] as num?)?.toInt();
+            if (rot != null) {
+              rotations[p.basename(img)] = rot;
+            } else {
+              final w = (rec['imageWidth'] as num?)?.toInt() ?? 0;
+              final h = (rec['imageHeight'] as num?)?.toInt() ?? 0;
+              final mode = rec['captureMode']?.toString() ?? '';
+              if (w > h && (mode == 'depth_ar' || mode == 'rgb_ar')) {
+                rotations[p.basename(img)] = 90;
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    final files = await listCapturedImages(storagePath, limit: limit);
+    return [
+      for (final f in files)
+        CapturedFrameThumb(
+          file: f,
+          rotationDegrees: rotations[p.basename(f.path)] ?? 0,
+        ),
+    ];
+  }
+
+  Future<CapturedFrameThumb?> findThumbnailThumb(String storagePath) async {
+    final thumbs = await listCapturedFrameThumbs(storagePath, limit: 3);
+    if (thumbs.isEmpty) return null;
+    return thumbs[thumbs.length ~/ 2];
   }
 
   Future<List<File>> listCapturedImages(

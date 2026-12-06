@@ -4,10 +4,14 @@ import android.content.Context
 import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.graphics.YuvImage
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.media.Image
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
+import android.view.Surface
+import android.view.WindowManager
 import com.google.ar.core.Frame
 import com.google.ar.core.PointCloud
 import com.google.ar.core.TrackingState
@@ -87,6 +91,7 @@ class FrameCaptureManager(
         val index: Int,
         val timestampNs: Long,
         val capturedAtMs: Long,
+        val rotationDegrees: Int,
         val camera: CameraCopy,
         val depth: DepthCopy?,
         val confidence: DepthCopy?,
@@ -289,6 +294,7 @@ class FrameCaptureManager(
                 index = synchronized(this) { nextIndex++ },
                 timestampNs = frame.timestamp,
                 capturedAtMs = System.currentTimeMillis(),
+                rotationDegrees = computeRotationDegrees(),
                 camera = cameraCopy,
                 depth = depthCopy,
                 confidence = confidenceCopy,
@@ -649,6 +655,7 @@ class FrameCaptureManager(
             put("imageWidth", record.camera.width)
             put("imageHeight", record.camera.height)
             put("imageFormat", formatName(record.camera.format))
+            put("rotationDegrees", record.rotationDegrees)
             put("poseSource", "arcore")
             put("pose", JSONArray().apply {
                 record.pose.forEach { put(it.toDouble()) }
@@ -733,6 +740,40 @@ class FrameCaptureManager(
         YuvJpeg.writeJson(File(dir, "metadata.json"), json)
     }
 
+
+    @Suppress("DEPRECATION")
+    private fun computeRotationDegrees(): Int {
+        val displayRotationDeg = try {
+            val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+            when (wm?.defaultDisplay?.rotation) {
+                Surface.ROTATION_90 -> 90
+                Surface.ROTATION_180 -> 180
+                Surface.ROTATION_270 -> 270
+                else -> 0
+            }
+        } catch (_: Exception) {
+            0
+        }
+        val sensorOrientation = try {
+            val cm = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+            var found = 90
+            if (cm != null) {
+                for (id in cm.cameraIdList) {
+                    val chars = cm.getCameraCharacteristics(id)
+                    if (chars.get(CameraCharacteristics.LENS_FACING) ==
+                        CameraCharacteristics.LENS_FACING_BACK
+                    ) {
+                        found = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+                        break
+                    }
+                }
+            }
+            found
+        } catch (_: Exception) {
+            90
+        }
+        return (sensorOrientation - displayRotationDeg + 360) % 360
+    }
 
     @Suppress("DEPRECATION")
     private fun arCoreVersion(): String? = try {

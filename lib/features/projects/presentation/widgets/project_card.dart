@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/utils/formatters.dart';
@@ -109,19 +107,22 @@ class _ProjectThumb extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return FutureBuilder<File?>(
-      future: ReconstructionEngine().findThumbnailFile(project.storagePath),
+    return FutureBuilder<CapturedFrameThumb?>(
+      future: ReconstructionEngine().findThumbnailThumb(project.storagePath),
       builder: (context, snapshot) {
-        final file = snapshot.data;
-        if (file != null) {
+        final thumb = snapshot.data;
+        if (thumb != null) {
           return ClipRRect(
             borderRadius: BorderRadius.circular(16),
-            child: Image.file(
-              file,
-              width: 56,
-              height: 56,
-              fit: BoxFit.cover,
-              cacheWidth: 112,
+            child: RotatedBox(
+              quarterTurns: (thumb.rotationDegrees ~/ 90) % 4,
+              child: Image.file(
+                thumb.file,
+                width: 56,
+                height: 56,
+                fit: BoxFit.cover,
+                cacheWidth: 112,
+              ),
             ),
           );
         }

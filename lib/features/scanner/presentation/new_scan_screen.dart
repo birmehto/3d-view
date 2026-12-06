@@ -122,39 +122,71 @@ class _NewScanScreenState extends ConsumerState<NewScanScreen>
   Widget build(BuildContext context) {
     final capabilities = ref.watch(scannerCapabilitiesProvider);
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('New scan')),
-      body: capabilities.when(
-        loading: () => const _CheckingState(),
-        error: (error, _) => _CheckError(
-          message: error.toString(),
-          onRetry: () => ref.invalidate(scannerCapabilitiesProvider),
-        ),
-        data: (caps) {
-          final activeMode =
-              (_selectedMode != null &&
-                  caps.availableModes.contains(_selectedMode))
-              ? _selectedMode!
-              : caps.captureMode;
-          return Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 640),
-              child: _SetupBody(
-                capabilities: caps,
-                selectedMode: activeMode,
-                onModeChanged: (mode) => setState(() => _selectedMode = mode),
-                nameController: _nameController,
-                creating: _creating,
-                requestingPermission: _requestingPermission,
-                installingArCore: _installingArCore,
-                onGrantPermission: _grantPermission,
-                onInstallArCore: _installArCore,
-                onCheckAgain: () => ref.invalidate(scannerCapabilitiesProvider),
-                onStart: () => _startScan(caps, activeMode),
-              ),
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (context.canPop()) {
+          context.pop();
+        } else {
+          context.go('/');
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          leading: IconButton(
+            tooltip: 'Back to Home',
+            onPressed: () {
+              if (context.canPop()) {
+                context.pop();
+              } else {
+                context.go('/');
+              }
+            },
+            icon: const Icon(Icons.arrow_back),
+          ),
+          title: const Text('New scan'),
+          actions: [
+            IconButton(
+              tooltip: 'How to use',
+              onPressed: () => context.push('/how-to-use'),
+              icon: const Icon(Icons.help_outline),
             ),
-          );
-        },
+            const SizedBox(width: 4),
+          ],
+        ),
+        body: capabilities.when(
+          loading: () => const _CheckingState(),
+          error: (error, _) => _CheckError(
+            message: error.toString(),
+            onRetry: () => ref.invalidate(scannerCapabilitiesProvider),
+          ),
+          data: (caps) {
+            final activeMode =
+                (_selectedMode != null &&
+                    caps.availableModes.contains(_selectedMode))
+                ? _selectedMode!
+                : caps.captureMode;
+            return Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 640),
+                child: _SetupBody(
+                  capabilities: caps,
+                  selectedMode: activeMode,
+                  onModeChanged: (mode) => setState(() => _selectedMode = mode),
+                  nameController: _nameController,
+                  creating: _creating,
+                  requestingPermission: _requestingPermission,
+                  installingArCore: _installingArCore,
+                  onGrantPermission: _grantPermission,
+                  onInstallArCore: _installArCore,
+                  onCheckAgain: () => ref.invalidate(scannerCapabilitiesProvider),
+                  onStart: () => _startScan(caps, activeMode),
+                ),
+              ),
+            );
+          },
+        ),
       ),
     );
   }

@@ -10,6 +10,7 @@ import 'package:dd/core/platform/scanner_bridge.dart';
 import 'package:dd/core/platform/scanner_models.dart';
 import 'package:dd/core/storage/app_database.dart';
 import 'package:dd/core/storage/project_paths.dart';
+import 'package:dd/features/guide/presentation/how_to_use_screen.dart';
 import 'package:dd/features/projects/data/project_repository.dart';
 import 'package:dd/features/projects/domain/scan_project.dart';
 import 'package:dd/features/viewer3d/data/reconstruction_engine.dart';
@@ -346,10 +347,10 @@ void main() {
       expect(find.text('Sample Sculpture 3D'), findsAtLeastNWidgets(1));
       expect(find.text('3D VIEW'), findsOneWidget);
       expect(find.byType(Model3DViewport), findsOneWidget);
-      expect(find.text('Open 3D Viewer'), findsOneWidget);
+      expect(find.text('Open Full 3D Viewer'), findsOneWidget);
 
       // Export .PLY and .OBJ files onto disk
-      final plyFinder = find.text('.PLY');
+      final plyFinder = find.text('Export .PLY');
       await tester.scrollUntilVisible(
         plyFinder,
         150,
@@ -363,14 +364,17 @@ void main() {
       expect(plyFile.existsSync(), isTrue);
       expect(plyFile.readAsStringSync(), contains('end_header'));
 
-      await tester.tap(find.text('.OBJ'));
+      await tester.tap(find.text('Export .OBJ'));
       await tester.pump(const Duration(milliseconds: 100));
       final objFile = File(ProjectPaths(createdProject.storagePath).objExport);
       expect(objFile.existsSync(), isTrue);
       expect(objFile.readAsStringSync(), contains('v '));
 
       // Open full-screen 3D Viewer
-      await tester.tap(find.text('Open 3D Viewer'));
+      final open3DFinder = find.text('Open Full 3D Viewer');
+      await tester.ensureVisible(open3DFinder);
+      await tester.pump();
+      await tester.tap(open3DFinder);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
@@ -459,6 +463,43 @@ void main() {
       expect(saved.captureMode, CaptureMode.rgbCamera);
       expect(saved.frameCount, 6);
       expect(find.byType(Model3DViewport), findsOneWidget);
+
+      // Pressing system back from ProjectDetailsScreen navigates to Home instead of closing
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('YOUR SCANS'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'How to use screen opens from Home and system back returns to Home',
+    (tester) async {
+      final repo = _InMemoryProjectRepository(tempDir);
+      final bridge = _FakeScannerBridge();
+      addTearDown(bridge.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            projectRepositoryProvider.overrideWithValue(repo),
+            scannerBridgeProvider.overrideWithValue(bridge),
+          ],
+          child: const ScannerApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('How to use'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(HowToUseScreen), findsOneWidget);
+      expect(find.text('STEP-BY-STEP GUIDE'), findsOneWidget);
+      expect(find.text('CAPTURE MODES'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      expect(find.text('Scan your first object'), findsOneWidget);
     },
   );
 

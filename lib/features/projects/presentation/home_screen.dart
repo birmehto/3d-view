@@ -40,6 +40,11 @@ class HomeScreen extends ConsumerWidget {
         ),
         actions: [
           IconButton(
+            tooltip: 'How to use',
+            onPressed: () => context.push('/how-to-use'),
+            icon: const Icon(Icons.help_outline),
+          ),
+          IconButton(
             tooltip: 'Refresh',
             onPressed: () => ref.read(projectsProvider.notifier).refresh(),
             icon: const Icon(Icons.refresh),
@@ -48,8 +53,13 @@ class HomeScreen extends ConsumerWidget {
             tooltip: 'More',
             onSelected: (value) {
               if (value == 'sample') _createSample(context, ref);
+              if (value == 'guide') context.push('/how-to-use');
             },
             itemBuilder: (context) => const [
+              PopupMenuItem(
+                value: 'guide',
+                child: Text('How to use'),
+              ),
               PopupMenuItem(
                 value: 'sample',
                 child: Text('Try sample 3D scan'),
@@ -185,6 +195,12 @@ class _EmptyState extends StatelessWidget {
                     onPressed: onTrySample,
                     icon: const Icon(Icons.view_in_ar_outlined),
                     label: const Text('Try sample 3D scan'),
+                  ),
+                  const SizedBox(height: 10),
+                  TextButton.icon(
+                    onPressed: () => context.push('/how-to-use'),
+                    icon: const Icon(Icons.help_outline),
+                    label: const Text('How to use'),
                   ),
                 ],
               ),

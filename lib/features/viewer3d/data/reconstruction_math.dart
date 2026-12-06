@@ -103,9 +103,9 @@ Model3D reconstructFromDecodedFrames(
 // ---------------------------------------------------------------------------
 
 Model3D _reconstructDepthAr(List<DecodedFrameInput> frames) {
-  final sampledFrames = _subsampleFrames(frames, maxFrames: 28);
-  final voxelSize = frames.length > 15 ? 0.014 : 0.010;
-  final fusion = _VoxelFusion(voxelSize: voxelSize, maxVertices: 28000);
+  final sampledFrames = _subsampleFrames(frames, maxFrames: 24);
+  final voxelSize = _estimateAdaptiveDepthVoxelSize(sampledFrames);
+  final fusion = _VoxelFusion(voxelSize: voxelSize, maxVertices: 48000);
   final cameras = <CameraPose3D>[];
 
   for (final frame in sampledFrames) {
@@ -128,7 +128,6 @@ Model3D _reconstructDepthAr(List<DecodedFrameInput> frames) {
     final gridDepthM = Float32List(gw * gh);
 
     final depthData = ByteData.sublistView(depthBytes);
-    final confBytes = frame.confidenceBytes;
     final scaleX = dw / math.max(1, frame.origWidth);
     final scaleY = dh / math.max(1, frame.origHeight);
     final fx = (frame.fx > 1 ? frame.fx : frame.origWidth * 0.85) * scaleX;
@@ -136,36 +135,36 @@ Model3D _reconstructDepthAr(List<DecodedFrameInput> frames) {
     final cx = (frame.cx > 0 ? frame.cx : frame.origWidth * 0.5) * scaleX;
     final cy = (frame.cy > 0 ? frame.cy : frame.origHeight * 0.5) * scaleY;
 
+    int? readDepthMm(int x, int y) {
+      if (x < 0 || x >= dw || y < 0 || y >= dh) return null;
+      final off = y * frame.depthRowStride + x * frame.depthPixelStride;
+      if (off + 1 >= depthBytes.lengthInBytes) return null;
+      final mm = depthData.getUint16(off, Endian.little);
+      return (mm >= 120 && mm <= 3500) ? mm : null;
+    }
+
     for (var gy = 0; gy < gh; gy++) {
       final dy = gy * step;
-      final rowOff = dy * frame.depthRowStride;
       for (var gx = 0; gx < gw; gx++) {
         final dx = gx * step;
-        final off = rowOff + dx * frame.depthPixelStride;
-        if (off + 1 >= depthBytes.lengthInBytes) continue;
-        final depthMm = depthData.getUint16(off, Endian.little);
-        if (depthMm < 120 || depthMm > 3500) continue;
-
-        if (confBytes != null &&
-            frame.confidenceWidth > 0 &&
-            frame.confidenceHeight > 0) {
-          final cdx = (dx * frame.confidenceWidth ~/ dw).clamp(
-            0,
-            frame.confidenceWidth - 1,
-          );
-          final cdy = (dy * frame.confidenceHeight ~/ dh).clamp(
-            0,
-            frame.confidenceHeight - 1,
-          );
-          final cOff =
-              cdy * frame.confidenceRowStride +
-              cdx * frame.confidencePixelStride;
-          if (cOff < confBytes.lengthInBytes && confBytes[cOff] < 48) {
-            continue;
-          }
-        }
+        final depthMm = readDepthMm(dx, dy);
+        if (depthMm == null) continue;
 
         final zM = depthMm * 0.001;
+        // Erode occlusion boundary pixels where ARCore's smoothed depth
+        // interpolates across foreground/background jumps.
+        final edgeJumpMm = math.max(30.0, depthMm * 0.045);
+        final dL = readDepthMm(dx - step, dy);
+        final dR = readDepthMm(dx + step, dy);
+        final dU = readDepthMm(dx, dy - step);
+        final dD = readDepthMm(dx, dy + step);
+        if ((dL != null && (dL - depthMm).abs() > edgeJumpMm) ||
+            (dR != null && (dR - depthMm).abs() > edgeJumpMm) ||
+            (dU != null && (dU - depthMm).abs() > edgeJumpMm) ||
+            (dD != null && (dD - depthMm).abs() > edgeJumpMm)) {
+          continue;
+        }
+
         final xCam = ((dx + 0.5) - cx) * zM / fx;
         final yCam = -((dy + 0.5) - cy) * zM / fy;
         final zCam = -zM;
@@ -187,10 +186,26 @@ Model3D _reconstructDepthAr(List<DecodedFrameInput> frames) {
         );
         final color = _sampleRgba(frame.rgba, frame.rgbWidth, rx, ry);
 
-        // Initial normal pointing toward camera; refined by triangle faces below.
-        final nx = -pose[8];
-        final ny = -pose[9];
-        final nz = -pose[10];
+        // Estimate local surface normal from neighboring depth gradients.
+        var nx = -pose[8];
+        var ny = -pose[9];
+        var nz = -pose[10];
+        if (dL != null && dR != null && dU != null && dD != null) {
+          final dzdx = ((dR - dL) * 0.001) / (2.0 * step);
+          final dzdy = ((dD - dU) * 0.001) / (2.0 * step);
+          final lx = -dzdx * fx / zM;
+          final ly = dzdy * fy / zM;
+          final lz = 1.0;
+          final wnx = pose[0] * lx + pose[4] * ly + pose[8] * lz;
+          final wny = pose[1] * lx + pose[5] * ly + pose[9] * lz;
+          final wnz = pose[2] * lx + pose[6] * ly + pose[10] * lz;
+          final nLen = math.sqrt(wnx * wnx + wny * wny + wnz * wnz);
+          if (nLen > 1e-5) {
+            nx = wnx / nLen;
+            ny = wny / nLen;
+            nz = wnz / nLen;
+          }
+        }
 
         final vId = fusion.addPoint(wx, wy, wz, nx, ny, nz, color);
         if (vId >= 0) {
@@ -207,7 +222,9 @@ Model3D _reconstructDepthAr(List<DecodedFrameInput> frames) {
       gridDepthM: gridDepthM,
       gw: gw,
       gh: gh,
-      maxTriangleCount: 45000,
+      step: step,
+      fx: fx,
+      maxTriangleCount: 65000,
     );
     _mergePointCloud(frame, fusion);
   }
@@ -217,6 +234,64 @@ Model3D _reconstructDepthAr(List<DecodedFrameInput> frames) {
     method: ReconstructionMethod.metricDepthFusion,
     sourceFrameCount: frames.length,
   );
+}
+
+double _estimateAdaptiveDepthVoxelSize(List<DecodedFrameInput> frames) {
+  var minX = double.infinity;
+  var minY = double.infinity;
+  var minZ = double.infinity;
+  var maxX = -double.infinity;
+  var maxY = -double.infinity;
+  var maxZ = -double.infinity;
+  var samples = 0;
+
+  for (final frame in frames) {
+    final pose = frame.pose;
+    final depthBytes = frame.depthBytes;
+    if (pose == null || pose.length < 16 || depthBytes == null) continue;
+    final dw = frame.depthWidth;
+    final dh = frame.depthHeight;
+    if (dw <= 0 || dh <= 0) continue;
+
+    final depthData = ByteData.sublistView(depthBytes);
+    final scaleX = dw / math.max(1, frame.origWidth);
+    final scaleY = dh / math.max(1, frame.origHeight);
+    final fx = (frame.fx > 1 ? frame.fx : frame.origWidth * 0.85) * scaleX;
+    final fy = (frame.fy > 1 ? frame.fy : frame.origWidth * 0.85) * scaleY;
+    final cx = (frame.cx > 0 ? frame.cx : frame.origWidth * 0.5) * scaleX;
+    final cy = (frame.cy > 0 ? frame.cy : frame.origHeight * 0.5) * scaleY;
+
+    for (var dy = 0; dy < dh; dy += 8) {
+      final rowOff = dy * frame.depthRowStride;
+      for (var dx = 0; dx < dw; dx += 8) {
+        final off = rowOff + dx * frame.depthPixelStride;
+        if (off + 1 >= depthBytes.lengthInBytes) continue;
+        final mm = depthData.getUint16(off, Endian.little);
+        if (mm < 120 || mm > 3500) continue;
+        final zM = mm * 0.001;
+        final xCam = ((dx + 0.5) - cx) * zM / fx;
+        final yCam = -((dy + 0.5) - cy) * zM / fy;
+        final zCam = -zM;
+        final wx = pose[0] * xCam + pose[4] * yCam + pose[8] * zCam + pose[12];
+        final wy = pose[1] * xCam + pose[5] * yCam + pose[9] * zCam + pose[13];
+        final wz = pose[2] * xCam + pose[6] * yCam + pose[10] * zCam + pose[14];
+        if (wx < minX) minX = wx;
+        if (wy < minY) minY = wy;
+        if (wz < minZ) minZ = wz;
+        if (wx > maxX) maxX = wx;
+        if (wy > maxY) maxY = wy;
+        if (wz > maxZ) maxZ = wz;
+        samples++;
+      }
+    }
+  }
+
+  if (samples < 8) return 0.012;
+  final dx = maxX - minX;
+  final dy = maxY - minY;
+  final dz = maxZ - minZ;
+  final diag = math.sqrt(dx * dx + dy * dy + dz * dz);
+  return (diag / 115.0).clamp(0.010, 0.036);
 }
 
 // ---------------------------------------------------------------------------
@@ -369,6 +444,8 @@ Model3D _reconstructRgbAr(List<DecodedFrameInput> frames) {
       gridDepthM: gridDepth,
       gw: gw,
       gh: gh,
+      step: step,
+      fx: fxA,
       maxTriangleCount: 35000,
     );
   }
@@ -526,6 +603,8 @@ Model3D _reconstructRgbCamera(List<DecodedFrameInput> frames) {
       gridDepthM: gridDepth,
       gw: gw,
       gh: gh,
+      step: step,
+      fx: fx,
       maxTriangleCount: 38000,
     );
   }
@@ -797,9 +876,30 @@ class _VoxelFusion {
     return id;
   }
 
-  void addTriangle(int a, int b, int c) {
+  bool _withinEdgeLimit(int a, int b, int c, double limit) {
+    final limit2 = limit * limit;
+    final ax = _sumX[a] / _counts[a];
+    final ay = _sumY[a] / _counts[a];
+    final az = _sumZ[a] / _counts[a];
+    final bx = _sumX[b] / _counts[b];
+    final by = _sumY[b] / _counts[b];
+    final bz = _sumZ[b] / _counts[b];
+    final cx = _sumX[c] / _counts[c];
+    final cy = _sumY[c] / _counts[c];
+    final cz = _sumZ[c] / _counts[c];
+
+    final ab2 = (ax - bx) * (ax - bx) + (ay - by) * (ay - by) + (az - bz) * (az - bz);
+    if (ab2 > limit2) return false;
+    final bc2 = (bx - cx) * (bx - cx) + (by - cy) * (by - cy) + (bz - cz) * (bz - cz);
+    if (bc2 > limit2) return false;
+    final ca2 = (cx - ax) * (cx - ax) + (cy - ay) * (cy - ay) + (cz - az) * (cz - az);
+    return ca2 <= limit2;
+  }
+
+  void addTriangle(int a, int b, int c, {double edgeLimit = 0.25}) {
     if (a < 0 || b < 0 || c < 0) return;
     if (a == b || b == c || a == c) return;
+    if (!_withinEdgeLimit(a, b, c, edgeLimit)) return;
     // Canonicalize order for deduplication across overlapping frames.
     final minV = math.min(a, math.min(b, c));
     final maxV = math.max(a, math.max(b, c));
@@ -902,8 +1002,11 @@ void _emitGridTriangles({
   required Float32List gridDepthM,
   required int gw,
   required int gh,
+  required int step,
+  required double fx,
   required int maxTriangleCount,
 }) {
+  final safeFx = math.max(1.0, fx);
   for (var y = 0; y < gh - 1; y++) {
     if (fusion.triangleCount >= maxTriangleCount) break;
     for (var x = 0; x < gw - 1; x++) {
@@ -923,19 +1026,29 @@ void _emitGridTriangles({
       final z11 = gridDepthM[i11];
 
       if (v00 >= 0 && v01 >= 0 && v10 >= 0) {
-        final thresh = math.max(0.06, 0.09 * ((z00 + z01 + z10) / 3.0));
+        final meanZ = (z00 + z01 + z10) / 3.0;
+        final thresh = math.max(0.025, 0.038 * meanZ);
+        final edgeLimit = math.max(
+          fusion.voxelSize * 5.0,
+          (step * meanZ / safeFx) * 3.5,
+        );
         if ((z00 - z01).abs() < thresh &&
             (z00 - z10).abs() < thresh &&
             (z01 - z10).abs() < thresh) {
-          fusion.addTriangle(v00, v01, v10);
+          fusion.addTriangle(v00, v01, v10, edgeLimit: edgeLimit);
         }
       }
       if (v10 >= 0 && v01 >= 0 && v11 >= 0) {
-        final thresh = math.max(0.06, 0.09 * ((z10 + z01 + z11) / 3.0));
+        final meanZ = (z10 + z01 + z11) / 3.0;
+        final thresh = math.max(0.025, 0.038 * meanZ);
+        final edgeLimit = math.max(
+          fusion.voxelSize * 5.0,
+          (step * meanZ / safeFx) * 3.5,
+        );
         if ((z10 - z01).abs() < thresh &&
             (z10 - z11).abs() < thresh &&
             (z01 - z11).abs() < thresh) {
-          fusion.addTriangle(v10, v01, v11);
+          fusion.addTriangle(v10, v01, v11, edgeLimit: edgeLimit);
         }
       }
     }

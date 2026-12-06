@@ -60,7 +60,7 @@ class Model3D {
   }
 
   static const int _magic = 0x53463344; // "SF3D"
-  static const int _binaryVersion = 1;
+  static const int _binaryVersion = 2;
 
   final Float32List positions;
   final Float32List normals;

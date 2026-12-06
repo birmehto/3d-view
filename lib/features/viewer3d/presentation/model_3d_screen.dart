@@ -98,8 +98,18 @@ class _Model3DScreenState extends ConsumerState<Model3DScreen> {
         }
 
         final modelAsync = ref.watch(projectModel3DProvider(project.id));
-        return Scaffold(
-          backgroundColor: const Color(0xFF070B10),
+        return PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) {
+            if (didPop) return;
+            if (context.canPop()) {
+              context.pop();
+            } else {
+              context.go('/projects/${project.id}');
+            }
+          },
+          child: Scaffold(
+            backgroundColor: const Color(0xFF070B10),
           body: Stack(
             children: [
               Positioned.fill(
@@ -174,6 +184,7 @@ class _Model3DScreenState extends ConsumerState<Model3DScreen> {
                   ),
                 ),
             ],
+          ),
           ),
         );
       },

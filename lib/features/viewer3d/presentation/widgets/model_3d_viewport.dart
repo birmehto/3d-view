@@ -41,9 +41,39 @@ class Model3DController extends ChangeNotifier {
   bool autoRotate;
   double pointSize;
 
+  double _defaultYaw = 0.55;
+  double _defaultPitch = 0.28;
+
+  void fitToModel(Model3D model) {
+    if (model.cameras.isNotEmpty) {
+      var avgX = 0.0;
+      var avgY = 0.0;
+      var avgZ = 0.0;
+      for (final c in model.cameras) {
+        avgX += c.positionX - model.centerX;
+        avgY += c.positionY - model.centerY;
+        avgZ += c.positionZ - model.centerZ;
+      }
+      avgX /= model.cameras.length;
+      avgY /= model.cameras.length;
+      avgZ /= model.cameras.length;
+      if (avgX * avgX + avgZ * avgZ > 1e-5) {
+        _defaultYaw = math.atan2(-avgX, avgZ) + 0.22;
+        _defaultPitch = (math.atan2(
+                  avgY,
+                  math.sqrt(avgX * avgX + avgZ * avgZ),
+                ) +
+                0.15)
+            .clamp(-1.2, 1.2);
+        yaw = _defaultYaw;
+        pitch = _defaultPitch;
+      }
+    }
+  }
+
   void resetView() {
-    yaw = 0.55;
-    pitch = 0.38;
+    yaw = _defaultYaw;
+    pitch = _defaultPitch;
     zoom = 1.0;
     panX = 0.0;
     panY = 0.0;
@@ -132,6 +162,7 @@ class _Model3DViewportState extends State<Model3DViewport>
       autoRotate: widget.compact,
       showCameras: !widget.compact,
     );
+    _ctrl.fitToModel(widget.model);
     _ctrl.addListener(_onControllerChanged);
     _ticker = AnimationController(
       vsync: this,
@@ -148,6 +179,9 @@ class _Model3DViewportState extends State<Model3DViewport>
         _onControllerChanged,
       );
       _ctrl.addListener(_onControllerChanged);
+    }
+    if (oldWidget.model != widget.model && !widget.model.isEmpty) {
+      _ctrl.fitToModel(widget.model);
     }
     if (_ctrl.autoRotate && !_ticker.isAnimating) {
       _ticker.repeat();
@@ -167,7 +201,7 @@ class _Model3DViewportState extends State<Model3DViewport>
 
   void _onTick() {
     if (!_ctrl.autoRotate || _interacting) return;
-    _ctrl.yaw += 0.008;
+    _ctrl.yaw += 0.0045;
     setState(() {});
   }
 

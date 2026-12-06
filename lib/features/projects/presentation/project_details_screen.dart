@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -101,41 +99,47 @@ class _ProjectDetailsScreenState extends ConsumerState<ProjectDetailsScreen> {
   Widget build(BuildContext context) {
     final project = ref.watch(projectByIdProvider(widget.projectId));
 
-    return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          tooltip: 'Home',
-          onPressed: () => context.go('/'),
-          icon: const Icon(Icons.home_outlined),
-        ),
-        title: const Text('Project'),
-      ),
-      body: project.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, _) => Center(
-          child: Padding(
-            padding: const EdgeInsets.all(32),
-            child: Text('Could not load project:\n$error'),
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) context.go('/');
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          leading: IconButton(
+            tooltip: 'Home',
+            onPressed: () => context.go('/'),
+            icon: const Icon(Icons.home_outlined),
           ),
+          title: const Text('Project'),
         ),
-        data: (value) {
-          if (value == null) {
-            return const Center(child: Text('Project not found.'));
-          }
-          return Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 720),
-              child: _DetailsBody(
-                project: value,
-                deleting: _deleting,
-                exporting: _exporting,
-                onOpen3D: () => context.push('/projects/${value.id}/view3d'),
-                onExport: (model, format) => _export(value, model, format),
-                onDelete: () => _delete(value),
-              ),
+        body: project.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (error, _) => Center(
+            child: Padding(
+              padding: const EdgeInsets.all(32),
+              child: Text('Could not load project:\n$error'),
             ),
-          );
-        },
+          ),
+          data: (value) {
+            if (value == null) {
+              return const Center(child: Text('Project not found.'));
+            }
+            return Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 720),
+                child: _DetailsBody(
+                  project: value,
+                  deleting: _deleting,
+                  exporting: _exporting,
+                  onOpen3D: () => context.push('/projects/${value.id}/view3d'),
+                  onExport: (model, format) => _export(value, model, format),
+                  onDelete: () => _delete(value),
+                ),
+              ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -437,30 +441,35 @@ class _Model3DPreviewCard extends StatelessWidget {
           if (modelAsync.asData?.value != null &&
               !modelAsync.asData!.value.isEmpty) ...[
             const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: onOpenFullScreen,
+                icon: const Icon(Icons.view_in_ar_outlined),
+                label: const Text('Open Full 3D Viewer'),
+              ),
+            ),
+            const SizedBox(height: 8),
             Row(
               children: [
                 Expanded(
-                  child: FilledButton.icon(
-                    onPressed: onOpenFullScreen,
-                    icon: const Icon(Icons.view_in_ar_outlined),
-                    label: const Text('Open 3D Viewer'),
+                  child: OutlinedButton.icon(
+                    onPressed: exporting
+                        ? null
+                        : () => onExport(modelAsync.asData!.value, 'ply'),
+                    icon: const Icon(Icons.download_outlined, size: 18),
+                    label: const Text('Export .PLY'),
                   ),
                 ),
                 const SizedBox(width: 10),
-                OutlinedButton.icon(
-                  onPressed: exporting
-                      ? null
-                      : () => onExport(modelAsync.asData!.value, 'ply'),
-                  icon: const Icon(Icons.download_outlined),
-                  label: const Text('.PLY'),
-                ),
-                const SizedBox(width: 8),
-                OutlinedButton.icon(
-                  onPressed: exporting
-                      ? null
-                      : () => onExport(modelAsync.asData!.value, 'obj'),
-                  icon: const Icon(Icons.download_outlined),
-                  label: const Text('.OBJ'),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: exporting
+                        ? null
+                        : () => onExport(modelAsync.asData!.value, 'obj'),
+                    icon: const Icon(Icons.download_outlined, size: 18),
+                    label: const Text('Export .OBJ'),
+                  ),
                 ),
               ],
             ),
@@ -480,13 +489,13 @@ class _CapturedFramesStrip extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return FutureBuilder<List<File>>(
+    return FutureBuilder<List<CapturedFrameThumb>>(
       future: ref
           .read(reconstructionEngineProvider)
-          .listCapturedImages(storagePath, limit: 12),
+          .listCapturedFrameThumbs(storagePath, limit: 12),
       builder: (context, snapshot) {
-        final files = snapshot.data ?? const [];
-        if (files.isEmpty) return const SizedBox.shrink();
+        final thumbs = snapshot.data ?? const [];
+        if (thumbs.isEmpty) return const SizedBox.shrink();
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -503,18 +512,24 @@ class _CapturedFramesStrip extends ConsumerWidget {
               height: 84,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
-                itemCount: files.length,
+                itemCount: thumbs.length,
                 separatorBuilder: (_, _) => const SizedBox(width: 8),
-                itemBuilder: (context, index) => ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
-                  child: Image.file(
-                    files[index],
-                    width: 84,
-                    height: 84,
-                    fit: BoxFit.cover,
-                    cacheWidth: 168,
-                  ),
-                ),
+                itemBuilder: (context, index) {
+                  final thumb = thumbs[index];
+                  return ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: RotatedBox(
+                      quarterTurns: (thumb.rotationDegrees ~/ 90) % 4,
+                      child: Image.file(
+                        thumb.file,
+                        width: 84,
+                        height: 84,
+                        fit: BoxFit.cover,
+                        cacheWidth: 168,
+                      ),
+                    ),
+                  );
+                },
               ),
             ),
           ],
