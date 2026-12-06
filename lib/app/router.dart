@@ -1,0 +1,27 @@
+import 'package:go_router/go_router.dart';
+
+import '../features/projects/presentation/home_screen.dart';
+import '../features/projects/presentation/project_details_screen.dart';
+import '../features/scanner/presentation/new_scan_screen.dart';
+import '../features/scanner/presentation/scan_screen.dart';
+
+final appRouter = GoRouter(
+  initialLocation: '/',
+  routes: [
+    GoRoute(path: '/', builder: (context, state) => const HomeScreen()),
+    GoRoute(
+      path: '/scan/setup',
+      builder: (context, state) => const NewScanScreen(),
+    ),
+    GoRoute(
+      path: '/scan/live/:projectId',
+      builder: (context, state) =>
+          ScanScreen(projectId: state.pathParameters['projectId']!),
+    ),
+    GoRoute(
+      path: '/projects/:projectId',
+      builder: (context, state) =>
+          ProjectDetailsScreen(projectId: state.pathParameters['projectId']!),
+    ),
+  ],
+);
